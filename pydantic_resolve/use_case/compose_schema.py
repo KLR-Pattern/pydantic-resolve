@@ -46,7 +46,7 @@ from pydantic_resolve.graphql.type_mapping import (
 )
 from pydantic_resolve.use_case.business import UseCaseService, iter_use_case_methods
 from pydantic_resolve.use_case.context import is_from_context_annotation
-from pydantic_resolve.utils.class_util import safe_issubclass
+from pydantic_resolve.utils.class_util import get_kls_full_name, safe_issubclass
 from pydantic_resolve.utils.types import (
     _resolve_function_type_hints,
     get_core_types,
@@ -681,22 +681,13 @@ def _build_method_args(func: Any) -> list[ArgumentInfo]:
     return args
 
 
-def _describe_python_class(cls: Any) -> str:
-    """Render a class reference for collision messages (module.qualname)."""
-    module = getattr(cls, "__module__", None) or "<unknown>"
-    qualname = getattr(cls, "__qualname__", None) or getattr(
-        cls, "__name__", "<unknown>"
-    )
-    return f"{module}.{qualname}"
-
-
 def _describe_registry_owner(type_info: TypeInfo) -> str:
     """Render the current owner of a registry name for collision messages."""
     if type_info.python_class is None:
         return f"{type_info.kind} {type_info.name} (built-in)"
     return (
         f"{type_info.kind} {type_info.name} "
-        f"({_describe_python_class(type_info.python_class)})"
+        f"({get_kls_full_name(type_info.python_class)})"
     )
 
 
@@ -766,7 +757,7 @@ def _collect_reachable_types(
                 raise ValueError(
                     f"GraphQL type name collision: '{name}' is already "
                     f"registered as {_describe_registry_owner(registered)}; "
-                    f"refusing to register {_describe_python_class(cls)} "
+                    f"refusing to register {get_kls_full_name(cls)} "
                     f"under the same name. GraphQL type names must be "
                     f"unique - rename one of the classes{hint}"
                 )
