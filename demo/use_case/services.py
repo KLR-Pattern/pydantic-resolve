@@ -10,7 +10,8 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from pydantic_resolve import ErDiagram, DefineSubset, config_resolver, AutoLoad, query
+from pydantic_resolve import ErDiagram, DefineSubset, config_resolver, AutoLoad, mutation, query
+
 from pydantic_resolve.integration.mapping import Mapping
 from pydantic_resolve.integration.sqlalchemy import build_relationship
 from pydantic_resolve.use_case import UseCaseService
@@ -152,6 +153,34 @@ class SprintSummary(DefineSubset):
         return []
 
 
+class BoardFilter(BaseModel):
+    """Filter applied to a sprint board's task columns."""
+
+    status: TaskStatus = Field(
+        default=TaskStatus.TODO,
+        description="Only show tasks in this status.",
+    )
+    keyword: str = Field(
+        default="",
+        description="Substring matched against task titles.",
+    )
+
+
+class SprintBoard(BaseModel):
+    """Sprint board configuration.
+
+    Dual-use by design: ``SprintService.get_board_defaults`` returns it
+    (OBJECT ``SprintBoard``) while ``SprintService.save_board`` accepts it
+    as an argument (INPUT_OBJECT, renamed ``SprintBoardInput`` because the
+    same model appears on both sides of one schema).
+    """
+
+    name: str = Field(description="Board display name.")
+    column_filter: BoardFilter = Field(
+        description="Default filter applied to the board's columns."
+    )
+
+
 # ──────────────────────────────────────────────────
 # UseCaseService classes
 # ──────────────────────────────────────────────────
@@ -249,3 +278,18 @@ class SprintService(UseCaseService):
         dto = SprintSummary.model_validate(row)
         resolved = await MyResolver(enable_from_attribute_in_type_adapter=True).resolve([dto])
         return resolved[0]
+
+    @query
+    async def get_board_defaults(cls) -> SprintBoard:
+        """Get the default sprint board configuration."""
+        return SprintBoard(name="Default Board")
+
+    @mutation
+    async def save_board(cls, board: SprintBoard) -> SprintBoard:
+        """Save a sprint board configuration and return it unchanged.
+
+        Accepts the same ``SprintBoard`` model that ``get_board_defaults``
+        returns — the compose schema exposes the argument side as
+        ``SprintBoardInput``.
+        """
+        return board
