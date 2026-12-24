@@ -1,5 +1,5 @@
 ---
-description: "Release-by-release changelog for pydantic-resolve, following semver — major for breaking changes, minor for new features, patch for bug fixes. Most recent: 6.3.0."
+description: "Release-by-release changelog for pydantic-resolve, following semver — major for breaking changes, minor for new features, patch for bug fixes. Most recent: 6.4.0."
 ---
 
 # Changelog
@@ -7,6 +7,19 @@ description: "Release-by-release changelog for pydantic-resolve, following semve
 - **Major (X.0.0)**: Major new features or breaking changes
 - **Minor (x.Y.0)**: New features, backward compatible
 - **Patch (x.y.Z)**: Bug fixes and minor improvements
+
+## 6.4
+
+### 6.4.0 (2026-12-24)
+
+Dual-use input-type correctness release: `describe_compose_method` SDL defines the renamed `{Name}Input` types its own signature references (#327), and compose schema construction raises on type-name collisions instead of silently producing wrong shapes.
+
+- fix:
+  - **Renamed input types are defined in `method_sdl` for dual-use models** (#327): when one BaseModel serves as both a return type and a method arg, the compose registry renames the input version to `{Name}Input`; the `method_sdl` header resolved that rename (python-class identity) but the SDL body collected types by class name — which never matches a renamed key — so the header referenced `SprintBoardInput!` while the body defined neither it nor any input version. Fields inside a renamed input additionally rendered via a path with no registry access, referencing nested models by their OBJECT names (`part: PartDTO!` instead of `part: PartDTOInput!`). Collection now resolves input-side entries by python-class identity (`seen` keyed by registry name so an OBJECT and its renamed INPUT_OBJECT coexist), and INPUT_OBJECT field rendering goes through the same `_build_type_ref(is_input=True)` path introspection already used. **SDL surface change**: dual-use method SDL gains the previously-missing `input {Name}Input` definitions and correct nested input names; SDL consumers should regenerate types.
+  - **Compose schema construction raises on type-name collisions instead of silently swallowing** (#327): two different Python classes claiming the same GraphQL type name — a dual-use model's auto-renamed input vs a user-authored class of the same name, same-`__name__` classes from different modules, or an enum sharing a name with an OBJECT — made `build_compose_schema` silently skip one class and describe the winner's shape in the schema; which class won depended on method declaration order. The registry now enforces "one name, one python_class": collisions raise at app registration (startup) naming both classes, with an actionable dual-use hint that is identical for both declaration orders. Enums exit the `{Name}Input` rename — they are dual-position per the GraphQL spec, and the kind-agnostic rename branch previously registered a colliding enum as `{Name}Input` while the arg type refs still said the OBJECT name. **Behavior change**: apps with such collisions now fail at startup instead of serving a wrong schema — rename one of the classes.
+  - **Demo closed loop for the dual-use scenario** (#327): `SprintBoard` / `BoardFilter` added to the demo services; the demo test walks the real MCP loop (Layer 3 `describe_compose_method` SDL → Layer 4 `compose_query` executing the mutation with a variables payload, round-tripped). Enum input accepts the member name (`TODO`) while output serializes the member value (`todo`) — the documented wire asymmetry, asserted as such.
+- ci:
+  - **3.14 matrix job unblocked against a pytest-asyncio drift** (#327): the 3.14 job installs pytest-asyncio unpinned; a release newer than the last green run began warning at `pytest_configure` when the fixture loop scope is unset, which `filterwarnings = error` escalated to an INTERNALERROR before any test ran. The option is passed via `-o` on the 3.14 invocation only — the locked pytest 7 / pytest-asyncio 0.21 toolchain on 3.12/3.13 would reject it as an unknown config option under the same escalation.
 
 ## 6.3
 
