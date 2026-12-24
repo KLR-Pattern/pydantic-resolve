@@ -455,7 +455,7 @@ def method_sdl(
     reachable: dict[str, TypeInfo] = {}
     _collect_reachable_sdl_types(field_info.python_type, registry, reachable)
     for arg in field_info.args:
-        _collect_reachable_sdl_types(arg.python_type, registry, reachable)
+        _collect_reachable_sdl_types(arg.python_type, registry, reachable, is_input=True)
 
     sdl_parts: list[str] = []
     # Method signature as a comment header
@@ -468,7 +468,7 @@ def method_sdl(
     )
     sdl_parts.append(f"# {service_name}.{method_name}({args_sdl}): {return_sdl}")
     for type_name, type_def in sorted(reachable.items()):
-        sdl_parts.append(_render_type_sdl(type_def))
+        sdl_parts.append(_render_type_sdl(type_def, registry))
 
     return "\n\n".join(sdl_parts)
 
@@ -477,39 +477,66 @@ def _collect_reachable_sdl_types(
     annotation: Any,
     registry: dict[str, TypeInfo],
     seen: dict[str, TypeInfo],
+    *,
+    is_input: bool = False,
 ) -> None:
     """DFS-walk ``annotation``, recording every OBJECT / INPUT_OBJECT / ENUM TypeInfo reachable.
 
     Scalars are skipped (they're standard GraphQL types, always present).
     Only types that actually need an SDL definition (OBJECT, INPUT_OBJECT,
     ENUM) are collected — and only if they're already in ``registry``.
+
+    ``is_input`` resolves BaseModel entries by python-class identity (the
+    input version is renamed ``{Name}Input`` when the same class also
+    serves as a return type, so a name lookup can never find it — same
+    resolution as ``_override_input_name``). Fields are recursed with the
+    containing type's kind so nested models resolve to their input/output
+    versions respectively. ``seen`` is keyed by registry name, letting an
+    OBJECT and its renamed INPUT_OBJECT coexist.
     """
     for core_type in get_core_types(annotation):
         if isinstance(core_type, str):
             continue
         name = getattr(core_type, "__name__", None)
-        if name is None or name in seen:
+        if name is None:
             continue
-        type_info = registry.get(name)
+        type_info = None
+        if is_input and safe_issubclass(core_type, BaseModel):
+            type_info = next(
+                (t for t in registry.values()
+                 if t.kind == "INPUT_OBJECT" and t.python_class is core_type),
+                None,
+            )
+        if type_info is None:
+            # Enums (never renamed) and types without an input-side entry
+            # resolve by name.
+            type_info = registry.get(name)
         if type_info is None or type_info.kind not in ("OBJECT", "INPUT_OBJECT", "ENUM"):
             continue
-        seen[name] = type_info
+        if type_info.name in seen:
+            continue
+        seen[type_info.name] = type_info
         # Enums have no fields to recurse through; OBJECTs / INPUT_OBJECTs do.
         if type_info.kind in ("OBJECT", "INPUT_OBJECT"):
+            field_is_input = type_info.kind == "INPUT_OBJECT"
             for field in type_info.fields.values():
-                _collect_reachable_sdl_types(field.python_type, registry, seen)
+                _collect_reachable_sdl_types(
+                    field.python_type, registry, seen, is_input=field_is_input
+                )
 
 
-def _render_type_sdl(type_info: TypeInfo) -> str:
+def _render_type_sdl(type_info: TypeInfo, registry: dict[str, TypeInfo]) -> str:
     """Dispatch SDL rendering by kind (OBJECT / INPUT_OBJECT / ENUM)."""
     if type_info.kind == "ENUM":
         return _render_enum_type_sdl(type_info)
     if type_info.kind == "INPUT_OBJECT":
-        return _render_struct_type_sdl(type_info, keyword="input")
-    return _render_struct_type_sdl(type_info, keyword="type")
+        return _render_struct_type_sdl(type_info, registry, keyword="input")
+    return _render_struct_type_sdl(type_info, registry, keyword="type")
 
 
-def _render_struct_type_sdl(type_info: TypeInfo, *, keyword: str) -> str:
+def _render_struct_type_sdl(
+    type_info: TypeInfo, registry: dict[str, TypeInfo], *, keyword: str
+) -> str:
     """Render an OBJECT or INPUT_OBJECT TypeInfo as spec-compliant SDL.
 
     ``keyword`` is ``"type"`` for OBJECT or ``"input"`` for INPUT_OBJECT;
@@ -525,12 +552,27 @@ def _render_struct_type_sdl(type_info: TypeInfo, *, keyword: str) -> str:
     for field in type_info.fields.values():
         if field.description:
             field_lines.append(_indent(_block_string(field.description), 2))
-        gql = _TYPE_MAPPER.map_to_graphql_type(field.python_type)
-        sdl = gql.to_sdl()
-        # #320: ask annotation_is_nullable (not bare _is_optional) so the
-        # SDL renderer agrees with _build_type_ref on Literal[..., None].
-        if not annotation_is_nullable(field.python_type) and not sdl.endswith("!"):
-            sdl = f"{sdl}!"
+        if type_info.kind == "INPUT_OBJECT":
+            # Input fields reference other INPUT_OBJECTs; resolve the field
+            # type through the registry so the rename-on-conflict
+            # (``{Name}Input``) applies — the same path as introspection's
+            # ``_render_input_field``. ``map_to_graphql_type().to_sdl()``
+            # has no registry access and can't apply the rename.
+            sdl = _type_ref_to_sdl(
+                _build_type_ref(
+                    field.python_type,
+                    registry,
+                    force_non_null=not annotation_is_nullable(field.python_type),
+                    is_input=True,
+                )
+            )
+        else:
+            gql = _TYPE_MAPPER.map_to_graphql_type(field.python_type)
+            sdl = gql.to_sdl()
+            # #320: ask annotation_is_nullable (not bare _is_optional) so the
+            # SDL renderer agrees with _build_type_ref on Literal[..., None].
+            if not annotation_is_nullable(field.python_type) and not sdl.endswith("!"):
+                sdl = f"{sdl}!"
         field_lines.append(f"  {field.name}: {sdl}")
     parts.append(f"{keyword} {type_info.name} {{\n" + "\n".join(field_lines) + "\n}")
     return "\n".join(parts)
