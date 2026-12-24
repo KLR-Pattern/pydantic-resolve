@@ -681,6 +681,25 @@ def _build_method_args(func: Any) -> list[ArgumentInfo]:
     return args
 
 
+def _describe_python_class(cls: Any) -> str:
+    """Render a class reference for collision messages (module.qualname)."""
+    module = getattr(cls, "__module__", None) or "<unknown>"
+    qualname = getattr(cls, "__qualname__", None) or getattr(
+        cls, "__name__", "<unknown>"
+    )
+    return f"{module}.{qualname}"
+
+
+def _describe_registry_owner(type_info: TypeInfo) -> str:
+    """Render the current owner of a registry name for collision messages."""
+    if type_info.python_class is None:
+        return f"{type_info.kind} {type_info.name} (built-in)"
+    return (
+        f"{type_info.kind} {type_info.name} "
+        f"({_describe_python_class(type_info.python_class)})"
+    )
+
+
 def _collect_reachable_types(
     annotation: Any, registry: dict[str, TypeInfo], *, is_input: bool = False
 ) -> None:
@@ -689,6 +708,14 @@ def _collect_reachable_types(
     Delegates the annotation walk to ``TypeMapper.collect_referenced_types``
     (shared with the ErDiagram path). This function only handles the
     UseCase-specific TypeInfo construction.
+
+    Invariant: a registry name belongs to exactly one ``python_class``.
+    Skipping a registration is only legal as dedup for the *same* class;
+    any other claimant raises - GraphQL type names must be unique, so a
+    collision is unrepresentable and the user must rename one class.
+    Only BaseModels get the ``{Name}Input`` rename; enums are dual-position
+    per the GraphQL spec and never rename, so an enum clashing with an
+    OBJECT falls through to the uniqueness check below.
     """
     for name, cls in _TYPE_MAPPER.collect_referenced_types(annotation).items():
         if is_input:
@@ -704,11 +731,45 @@ def _collect_reachable_types(
             # If the class name is already taken by an OBJECT (the
             # BaseModel is also used as a return type), rename the input
             # version to ``{Name}Input`` so the GraphQL spec's "type name
-            # uniquely identifies kind" rule holds.
+            # uniquely identifies kind" rule holds. BaseModels only:
+            # enums are dual-position per the spec and never rename.
             existing = registry.get(name)
-            if existing is not None and existing.kind == "OBJECT":
+            if (
+                existing is not None
+                and existing.kind == "OBJECT"
+                and safe_issubclass(cls, BaseModel)
+            ):
                 name = f"{name}Input"
         if name in registry:
+            registered = registry[name]
+            if registered.python_class is not cls:
+                # The rename hint applies when *either* side was renamed:
+                # the registered entry (``registered.name`` != its class's
+                # natural name) or the incoming claimant (``name`` !=
+                # ``cls.__name__``). Either way the dual-use model is the
+                # class whose input side got the auto-generated name.
+                dual_use_cls = None
+                if (
+                    registered.python_class is not None
+                    and registered.name != registered.python_class.__name__
+                ):
+                    dual_use_cls = registered.python_class
+                elif name != cls.__name__:
+                    dual_use_cls = cls
+                hint = ""
+                if dual_use_cls is not None:
+                    hint = (
+                        f" (or stop using '{dual_use_cls.__name__}' as both "
+                        f"a return type and an argument, which "
+                        f"auto-renames its input side to '{name}')"
+                    )
+                raise ValueError(
+                    f"GraphQL type name collision: '{name}' is already "
+                    f"registered as {_describe_registry_owner(registered)}; "
+                    f"refusing to register {_describe_python_class(cls)} "
+                    f"under the same name. GraphQL type names must be "
+                    f"unique - rename one of the classes{hint}"
+                )
             continue
         if safe_issubclass(cls, BaseModel):
             type_info = TypeInfo(

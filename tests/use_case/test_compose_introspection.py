@@ -166,6 +166,113 @@ class AssemblyService(UseCaseService):
         return payload
 
 
+class GaugeInput(BaseModel):
+    """User-authored input model whose natural name collides with the
+    dual-use rename of ``Gauge`` (which wants ``GaugeInput``)."""
+
+    level: int
+
+
+class Gauge(BaseModel):
+    """Dual-use model: returned by ``read`` and accepted by ``calibrate``."""
+
+    reading: str
+
+
+class GaugeCalibrateFirstService(UseCaseService):
+    """gauge service; calibrate (dual-use arg) declared before set_level."""
+
+    @query
+    async def read(cls) -> Gauge:
+        """read."""
+        return Gauge(reading="ok")
+
+    @query
+    async def calibrate(cls, payload: Gauge) -> int:
+        """calibrate."""
+        return 0
+
+    @query
+    async def set_level(cls, level: GaugeInput) -> int:
+        """set level."""
+        return level.level
+
+
+class GaugeLevelFirstService(UseCaseService):
+    """gauge service; set_level (user input) declared before calibrate."""
+
+    @query
+    async def read(cls) -> Gauge:
+        """read."""
+        return Gauge(reading="ok")
+
+    @query
+    async def set_level(cls, level: GaugeInput) -> int:
+        """set level."""
+        return level.level
+
+    @query
+    async def calibrate(cls, payload: Gauge) -> int:
+        """calibrate."""
+        return 0
+
+
+class North(BaseModel):
+    id: int
+
+
+# Same ``__name__`` as ``South`` — simulates cross-module name reuse.
+North.__name__ = "Site"
+
+
+class South(BaseModel):
+    level: int
+
+
+South.__name__ = "Site"
+
+
+class SiteService(UseCaseService):
+    """site service returning two same-named models."""
+
+    @query
+    async def get_north(cls) -> North:
+        """get north."""
+        return North(id=1)
+
+    @query
+    async def get_south(cls) -> South:
+        """get south."""
+        return South(level=2)
+
+
+class Switch(BaseModel):
+    enabled: bool
+
+
+# Collides with the ``Mode`` enum below.
+Switch.__name__ = "Mode"
+
+
+class Mode(str, Enum):
+    ON = "on"
+    OFF = "off"
+
+
+class ModeService(UseCaseService):
+    """mode service mixing a model and an enum under one name."""
+
+    @query
+    async def get_switch(cls) -> Switch:
+        """get switch."""
+        return Switch(enabled=True)
+
+    @query
+    async def set_mode(cls, mode: Mode) -> int:
+        """set mode."""
+        return 0
+
+
 class OptionalService(UseCaseService):
     """optional service."""
 
@@ -833,6 +940,54 @@ class TestInputTypeEdgeCases:
         # Output side: the OBJECT version references the OBJECT name.
         assert "type AssemblyDTO {" in sdl
         assert "part: PartDTO!" in sdl
+
+    # ── Case 9: input name collision raises instead of silently swallowing ──
+
+    def test_input_name_collision_raises_for_both_declaration_orders(self):
+        """A dual-use model's auto-renamed input (``Gauge`` → ``GaugeInput``)
+        colliding with a user-authored class of the same name must raise
+        at schema build time — never silently skip one of the two classes
+        (the skipped class's args then reference the wrong shape).
+
+        Order-independence is the contract: whichever method registers
+        first, the second claimant hits the collision and raises. Today
+        both orders silently swallow (``if name in registry: continue``)
+        and the schema describes whichever class won the race.
+        """
+        for service_cls in (
+            GaugeCalibrateFirstService,
+            GaugeLevelFirstService,
+        ):
+            with pytest.raises(ValueError, match="type name collision") as exc_info:
+                _make_edge_app(service_cls)
+            message = str(exc_info.value)
+            # The error names the colliding name and is actionable.
+            assert "GaugeInput" in message
+            assert "as both a return type and an argument" in message
+
+    # ── Case 10: output-side same-name classes raise ──
+
+    def test_output_name_collision_between_same_name_classes_raises(self):
+        """Two *different* classes sharing ``__name__``, both used as return
+        types, must raise — today the second registration is silently
+        swallowed and its fields render as the first's (a lying schema).
+        """
+        with pytest.raises(ValueError, match="type name collision") as exc_info:
+            _make_edge_app(SiteService)
+        assert "Site" in str(exc_info.value)
+
+    # ── Case 11: enum vs model sharing one name raises ──
+
+    def test_enum_model_name_collision_raises(self):
+        """An enum and a BaseModel sharing one GraphQL type name must raise
+        (GraphQL names are unique across kinds). Today the enum registers
+        under ``{Name}Input`` — the rename branch is kind-agnostic — while
+        the arg's type ref still says the OBJECT name: a silently broken
+        schema. Enums are dual-position per the spec and never rename.
+        """
+        with pytest.raises(ValueError, match="type name collision") as exc_info:
+            _make_edge_app(ModeService)
+        assert "Mode" in str(exc_info.value)
 
     # ── Case 5: Optional field inside an input is nullable ──
 
