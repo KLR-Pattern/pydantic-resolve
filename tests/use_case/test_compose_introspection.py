@@ -112,6 +112,15 @@ class ListInput(BaseModel):
     tags: list[str]
 
 
+class PartDTO(BaseModel):
+    size: int
+
+
+class AssemblyDTO(BaseModel):
+    name: str
+    part: PartDTO
+
+
 class CloneService(UseCaseService):
     """clone service."""
 
@@ -146,6 +155,122 @@ class NestedService(UseCaseService):
     async def foo(cls, payload: OuterInput) -> str:
         """foo."""
         return ""
+
+
+class AssemblyService(UseCaseService):
+    """assembly service."""
+
+    @mutation
+    async def assemble(cls, payload: AssemblyDTO) -> AssemblyDTO:
+        """assemble."""
+        return payload
+
+
+class GaugeInput(BaseModel):
+    """User-authored input model whose natural name collides with the
+    dual-use rename of ``Gauge`` (which wants ``GaugeInput``)."""
+
+    level: int
+
+
+class Gauge(BaseModel):
+    """Dual-use model: returned by ``read`` and accepted by ``calibrate``."""
+
+    reading: str
+
+
+class GaugeCalibrateFirstService(UseCaseService):
+    """gauge service; calibrate (dual-use arg) declared before set_level."""
+
+    @query
+    async def read(cls) -> Gauge:
+        """read."""
+        return Gauge(reading="ok")
+
+    @query
+    async def calibrate(cls, payload: Gauge) -> int:
+        """calibrate."""
+        return 0
+
+    @query
+    async def set_level(cls, level: GaugeInput) -> int:
+        """set level."""
+        return level.level
+
+
+class GaugeLevelFirstService(UseCaseService):
+    """gauge service; set_level (user input) declared before calibrate."""
+
+    @query
+    async def read(cls) -> Gauge:
+        """read."""
+        return Gauge(reading="ok")
+
+    @query
+    async def set_level(cls, level: GaugeInput) -> int:
+        """set level."""
+        return level.level
+
+    @query
+    async def calibrate(cls, payload: Gauge) -> int:
+        """calibrate."""
+        return 0
+
+
+class North(BaseModel):
+    id: int
+
+
+# Same ``__name__`` as ``South`` — simulates cross-module name reuse.
+North.__name__ = "Site"
+
+
+class South(BaseModel):
+    level: int
+
+
+South.__name__ = "Site"
+
+
+class SiteService(UseCaseService):
+    """site service returning two same-named models."""
+
+    @query
+    async def get_north(cls) -> North:
+        """get north."""
+        return North(id=1)
+
+    @query
+    async def get_south(cls) -> South:
+        """get south."""
+        return South(level=2)
+
+
+class Switch(BaseModel):
+    enabled: bool
+
+
+# Collides with the ``Mode`` enum below.
+Switch.__name__ = "Mode"
+
+
+class Mode(str, Enum):
+    ON = "on"
+    OFF = "off"
+
+
+class ModeService(UseCaseService):
+    """mode service mixing a model and an enum under one name."""
+
+    @query
+    async def get_switch(cls) -> Switch:
+        """get switch."""
+        return Switch(enabled=True)
+
+    @query
+    async def set_mode(cls, mode: Mode) -> int:
+        """set mode."""
+        return 0
 
 
 class OptionalService(UseCaseService):
@@ -760,6 +885,109 @@ class TestInputTypeEdgeCases:
         outer_fields = {f["name"]: f for f in types["OuterInput"]["inputFields"]}
         assert outer_fields["inner"]["type"]["ofType"]["kind"] == "INPUT_OBJECT"
         assert outer_fields["inner"]["type"]["ofType"]["name"] == "InnerInput"
+
+    # ── Case 7: dual-use DTO — method_sdl must define the renamed input ──
+
+    def test_method_sdl_defines_renamed_input_for_dual_use_dto(self):
+        """A DTO used as both a return type and a method arg is renamed
+        ``{Name}Input`` on the input side (Case 1 / the spec's distinct-name
+        rule). ``method_sdl`` must define the renamed input in the SDL body
+        whenever its header signature references it, and the OBJECT and
+        INPUT_OBJECT versions must coexist under distinct names.
+
+        Currently: the header renders via ``_build_type_ref(is_input=True)``
+        + ``_override_input_name`` (python-class identity lookup), but the
+        body collection ``_collect_reachable_sdl_types`` resolves registry
+        entries by ``core_type.__name__`` — which hits the OBJECT entry and
+        can never match the renamed ``{Name}Input`` key. So the header
+        references ``CloneDTOInput!`` while the body defines neither it nor
+        any input version.
+        """
+        app = _make_edge_app(CloneService)
+        sdl = method_sdl(app.compose_schema, "CloneService", "clone")
+        assert sdl is not None
+        # Header: arg carries the renamed input type; return carries the OBJECT.
+        assert "payload: CloneDTOInput!" in sdl
+        assert "): CloneDTO!" in sdl
+        # Body: the renamed input referenced by the header must be defined.
+        assert "input CloneDTOInput {" in sdl
+        # Body: the OBJECT version (return side) is still defined, coexisting
+        # under its own name — the two never share a definition.
+        assert "type CloneDTO {" in sdl
+
+    # ── Case 8: nested model inside a renamed input resolves input-side ──
+
+    def test_method_sdl_nested_fields_inside_renamed_input_use_input_names(self):
+        """Fields *inside* a renamed ``{Name}Input`` definition must
+        reference the input versions of nested models (``PartDTOInput``),
+        not their OBJECT names — an input object's fields are input types
+        per the GraphQL spec. The OBJECT side keeps referencing OBJECT
+        names, so both versions coexist with self-consistent refs.
+
+        Currently: ``_render_struct_type_sdl`` renders field types via
+        ``TypeMapper.map_to_graphql_type`` without ``is_input`` or the
+        registry, so nested refs inside the input definition point at
+        OBJECT names even after the input definitions are collected.
+        """
+        app = _make_edge_app(AssemblyService)
+        sdl = method_sdl(app.compose_schema, "AssemblyService", "assemble")
+        assert sdl is not None
+        # Input side: the renamed input exists, references the nested
+        # input version, and the nested input version is defined.
+        assert "input AssemblyDTOInput {" in sdl
+        assert "part: PartDTOInput!" in sdl
+        assert "input PartDTOInput {" in sdl
+        # Output side: the OBJECT version references the OBJECT name.
+        assert "type AssemblyDTO {" in sdl
+        assert "part: PartDTO!" in sdl
+
+    # ── Case 9: input name collision raises instead of silently swallowing ──
+
+    def test_input_name_collision_raises_for_both_declaration_orders(self):
+        """A dual-use model's auto-renamed input (``Gauge`` → ``GaugeInput``)
+        colliding with a user-authored class of the same name must raise
+        at schema build time — never silently skip one of the two classes
+        (the skipped class's args then reference the wrong shape).
+
+        Order-independence is the contract: whichever method registers
+        first, the second claimant hits the collision and raises. Today
+        both orders silently swallow (``if name in registry: continue``)
+        and the schema describes whichever class won the race.
+        """
+        for service_cls in (
+            GaugeCalibrateFirstService,
+            GaugeLevelFirstService,
+        ):
+            with pytest.raises(ValueError, match="type name collision") as exc_info:
+                _make_edge_app(service_cls)
+            message = str(exc_info.value)
+            # The error names the colliding name and is actionable.
+            assert "GaugeInput" in message
+            assert "as both a return type and an argument" in message
+
+    # ── Case 10: output-side same-name classes raise ──
+
+    def test_output_name_collision_between_same_name_classes_raises(self):
+        """Two *different* classes sharing ``__name__``, both used as return
+        types, must raise — today the second registration is silently
+        swallowed and its fields render as the first's (a lying schema).
+        """
+        with pytest.raises(ValueError, match="type name collision") as exc_info:
+            _make_edge_app(SiteService)
+        assert "Site" in str(exc_info.value)
+
+    # ── Case 11: enum vs model sharing one name raises ──
+
+    def test_enum_model_name_collision_raises(self):
+        """An enum and a BaseModel sharing one GraphQL type name must raise
+        (GraphQL names are unique across kinds). Today the enum registers
+        under ``{Name}Input`` — the rename branch is kind-agnostic — while
+        the arg's type ref still says the OBJECT name: a silently broken
+        schema. Enums are dual-position per the spec and never rename.
+        """
+        with pytest.raises(ValueError, match="type name collision") as exc_info:
+            _make_edge_app(ModeService)
+        assert "Mode" in str(exc_info.value)
 
     # ── Case 5: Optional field inside an input is nullable ──
 

@@ -56,6 +56,12 @@ jobs:
 
       # --no-sync: a plain `uv run` would re-sync the venv back to the locked
       # pytest 7.x / pytest-asyncio 0.21 and undo the toolchain upgrade above.
+      # -o asyncio_default_fixture_loop_scope: newer pytest-asyncio warns at
+      # pytest_configure when the fixture loop scope is unset, which
+      # filterwarnings=error escalates to an INTERNALERROR before any test
+      # runs. "function" matches the locked 0.21 toolchain's effective
+      # behavior (no async fixture uses a wider scope). Passed via -o so the
+      # locked 0.21 toolchain on 3.12/3.13 never sees an unknown ini option.
       - name: Test with pytest (3.14)
         if: matrix.python-version == '3.14'
-        run: uv run --no-sync pytest tests/ demo/
+        run: uv run --no-sync pytest -o asyncio_default_fixture_loop_scope=function tests/ demo/

@@ -178,3 +178,94 @@ async def test_compose_unknown_service_error():
         await app.compose(
             "{ NoSuchService { anything { id } } }",
         )
+
+
+# ──────────────────────────────────────────────────
+# Scenario 6: dual-use DTO — describe + execute closed loop
+# ──────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_dual_use_dto_describe_and_execute_closed_loop():
+    """A BaseModel used as both a return type and a method arg
+    (``SprintBoard``) must stay consistent across the whole MCP loop:
+
+    - ``describe_compose_method`` SDL defines the renamed
+      ``SprintBoardInput`` (and nested ``BoardFilterInput``) that its own
+      signature references;
+    - ``compose_query`` executes the mutation with a payload shaped
+      exactly as that SDL describes (via variables) and round-trips it.
+
+    This mirrors the real agent workflow: learn the input shape from
+    Layer 3, then construct the Layer 4 call from it.
+    """
+    from demo.use_case.services import SprintService, TaskService, UserService
+    from pydantic_resolve.use_case.mcp_server import (
+        create_use_case_graphql_mcp_server,
+    )
+
+    mcp = create_use_case_graphql_mcp_server(
+        apps=[
+            UseCaseAppConfig(
+                name="sprint",
+                description="Sprint management",
+                services=[UserService, TaskService, SprintService],
+            ),
+        ],
+        name="Compose Demo API",
+    )
+
+    # Layer 3: read the SDL an agent would use to learn the input shape.
+    described = await mcp.call_tool(
+        "describe_compose_method",
+        {
+            "app_name": "sprint",
+            "service_name": "SprintService",
+            "method_name": "save_board",
+        },
+    )
+    sdl = json.loads(described.content[0].text)["data"]["sdl"]
+    _print("save_board SDL", sdl)
+    # The signature references the renamed input, and the body defines it.
+    assert "board: SprintBoardInput!" in sdl
+    assert "input SprintBoardInput {" in sdl
+    # Nested input: referenced under its input name and defined.
+    assert "column_filter: BoardFilterInput!" in sdl
+    assert "input BoardFilterInput {" in sdl
+    # The return-side OBJECT coexists under its own name.
+    assert "type SprintBoard {" in sdl
+    assert "column_filter: BoardFilter!" in sdl
+
+    # Layer 4: execute with variables — the payload is shaped exactly as
+    # the SDL above describes.
+    result = await mcp.call_tool(
+        "compose_query",
+        {
+            "app_name": "sprint",
+            "query": """
+                query SaveBoard($board: SprintBoardInput) {
+                  SprintService {
+                    save_board(board: $board) {
+                      name
+                      column_filter { status keyword }
+                    }
+                  }
+                }
+            """,
+            "variables": {
+                "board": {
+                    "name": "Demo Board",
+                    "column_filter": {"status": "TODO", "keyword": "fix"},
+                }
+            },
+        },
+    )
+    data = json.loads(result.content[0].text)
+    _print("MCP mutation round-trip", data)
+    assert data["success"] is True
+    board = data["data"]["SprintService"]["save_board"]
+    assert board["name"] == "Demo Board"
+    assert board["column_filter"]["keyword"] == "fix"
+    # Enum input accepts the member name ("TODO"); output serializes the
+    # member value ("todo") — the documented wire asymmetry.
+    assert board["column_filter"]["status"] == "todo"
