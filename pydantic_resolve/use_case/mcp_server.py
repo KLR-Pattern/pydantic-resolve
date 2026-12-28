@@ -1,22 +1,22 @@
-"""UseCase GraphQL MCP Server — 4-layer progressive disclosure.
+"""UseCase GraphQL MCP Server — progressive disclosure.
 
-The single MCP server factory for UseCase services. Exposes the
-compose surface via four tools in a progressive-disclosure pattern:
+Available apps (name, description, service count) are published in the
+FastMCP initialization ``instructions``. Three tools expose the compose
+surface:
 
-- ``list_apps`` — Layer 1: cheap app discovery (names + service counts).
-- ``describe_compose_schema`` — Layer 2: per-app service + method
-  listing (names, kinds, descriptions only). Compact — does NOT include
-  args, return types, or DTO fields.
-- ``describe_compose_method`` — Layer 3: per-method detail (args with
+- ``describe_compose_schema`` — service + method listing (names, kinds,
+  descriptions only). Compact — does NOT include args, return types, or
+  DTO fields.
+- ``describe_compose_method`` — per-method detail (args with
   types/defaults, return type, and an ``sdl`` string showing the method
   signature + return DTO + every nested DTO reachable through its
   fields). The ``sdl`` is the source of truth for field info — top-level
   and nested alike.
-- ``compose_query`` — Layer 4: execute a GraphQL data query against the
-  compose surface (3-level hierarchy: Service → Method → DTO field
-  selection). Pure data — introspection queries (``__schema`` /
-  ``__type`` / ``__typename``) are rejected with a hint pointing back to
-  Layer 2.
+- ``compose_query`` — execute a GraphQL data query against the compose
+  surface (3-level hierarchy: Service → Method → DTO field selection).
+  Pure data — introspection queries (``__schema`` / ``__type`` /
+  ``__typename``) are rejected with a hint pointing back to
+  ``describe_compose_schema``.
 
 See ``demo/use_case/mcp_server_compose.py`` for a runnable example.
 """
@@ -52,13 +52,13 @@ def create_use_case_graphql_mcp_server(
     apps: list[UseCaseAppConfig],
     name: str = "Pydantic-Resolve UseCase GraphQL API",
 ) -> "FastMCP":
-    """Create an MCP server with 4-layer progressive disclosure.
+    """Create an MCP server with progressive disclosure.
 
-    ``describe_compose_schema``, ``describe_compose_method``, and
-    ``compose_query`` take ``app_name`` to target a specific app in
-    ``apps``; ``list_apps`` returns the list of valid app names. When
-    ``apps`` contains a single app, ``app_name`` is optional and defaults
-    to that app.
+    Available apps (name, description, service count) are published in
+    the server's initialization ``instructions``. ``describe_compose_schema``,
+    ``describe_compose_method``, and ``compose_query`` take ``app_name``
+    to target a specific app in ``apps``. When ``apps`` contains a single
+    app, ``app_name`` is optional and defaults to that app.
 
     Args:
         apps: List of ``UseCaseAppConfig``.
@@ -73,7 +73,10 @@ def create_use_case_graphql_mcp_server(
         raise ValueError("apps list cannot be empty")
 
     manager = UseCaseManager(apps)
-    mcp = FastMCP(name)
+    mcp = FastMCP(
+        name,
+        instructions=_build_instructions(list(manager.apps.values())),
+    )
 
     def resolve_app(
         app_name: str | None,
@@ -86,7 +89,7 @@ def create_use_case_graphql_mcp_server(
             return None, None, create_error_response(
                 "app_name is required when multiple apps are configured. "
                 f"Available apps: {list(manager.apps.keys())}. "
-                "Use list_apps to discover them.",
+                "See the server instructions for available apps.",
                 MCPErrors.VALIDATION_ERROR,
             )
         try:
@@ -98,48 +101,7 @@ def create_use_case_graphql_mcp_server(
                 MCPErrors.APP_NOT_FOUND,
             )
 
-    # Layer 1: cheap app discovery
-    @mcp.tool()
-    def list_apps() -> dict[str, Any]:
-        """List all available UseCase applications.
-
-        Returns a list of all configured applications with their metadata:
-        - name: Application name
-        - description: Application description
-        - services_count: Number of services in the app
-
-        IMPORTANT: Subsequent tool calls accept the ``app_name``
-        parameter. It is required when multiple apps are configured and
-        optional when only one app is configured. Choose an app_name from
-        this list.
-
-        Returns:
-            Dictionary with ``success``, ``data`` (list of app metadata),
-            and a ``hint`` pointing to ``describe_compose_schema``.
-        """
-        try:
-            apps_info = [
-                {
-                    "name": app.name,
-                    "description": app.description,
-                    "services_count": len(app.services),
-                }
-                for app in manager.apps.values()
-            ]
-            app_names = [a["name"] for a in apps_info]
-            first = app_names[0] if app_names else "app_name"
-            return {
-                "success": True,
-                "data": apps_info,
-                "hint": (
-                    f"Use describe_compose_schema(app_name='{first}') to list "
-                    f"services and methods for an app. Available apps: {app_names}."
-                ),
-            }
-        except Exception as e:
-            return create_error_response(str(e), MCPErrors.INTERNAL_ERROR)
-
-    # Layer 2: per-app service + method listing (cheap overview)
+    # per-app service + method listing (cheap overview)
     @mcp.tool()
     def describe_compose_schema(app_name: str | None = None) -> dict[str, Any]:
         """List services and methods for an app.
@@ -153,8 +115,9 @@ def create_use_case_graphql_mcp_server(
         Mutations are filtered out when the app has ``enable_mutation=False``.
 
         Args:
-            app_name: Name of the application (from ``list_apps``). Optional
-                when the server hosts a single app; omit to use that app.
+            app_name: Name of the application (from the server
+                instructions). Optional when the server hosts a single
+                app; omit to use that app.
 
         Returns:
             Dictionary with ``success``, ``data`` (nested
@@ -202,7 +165,7 @@ def create_use_case_graphql_mcp_server(
             ),
         }
 
-    # Layer 3: per-method detail (args, returns, DTO fields)
+    # per-method detail (args, returns, DTO fields)
     @mcp.tool()
     def describe_compose_method(
         service_name: str,
@@ -224,8 +187,9 @@ def create_use_case_graphql_mcp_server(
         Args:
             service_name: Name of the service (from ``describe_compose_schema``).
             method_name: Name of the method (from ``describe_compose_schema``).
-            app_name: Name of the application (from ``list_apps``). Optional
-                when the server hosts a single app; omit to use that app.
+            app_name: Name of the application (from the server
+                instructions). Optional when the server hosts a single
+                app; omit to use that app.
 
         Returns:
             Dictionary with ``success``, ``data`` (``{name, kind,
@@ -297,7 +261,7 @@ def create_use_case_graphql_mcp_server(
             ),
         }
 
-    # Layer 4: data query execution
+    # data query execution
     @mcp.tool()
     async def compose_query(
         query: str,
@@ -354,8 +318,9 @@ def create_use_case_graphql_mcp_server(
                 (``query ($id: Int!) ...``). Every declared variable must
                 be provided explicitly — declared defaults are never
                 applied.
-            app_name: Application name (from ``list_apps``). Optional when
-                the server hosts a single app; omit to use that app.
+            app_name: Application name (from the server instructions).
+                Optional when the server hosts a single app; omit to use
+                that app.
             ctx: MCP request context (used for context_extractor).
 
         Returns:
@@ -430,6 +395,33 @@ def create_use_case_graphql_mcp_server(
 # ============================================================================
 # Helpers (local; intentionally not exported)
 # ============================================================================
+
+
+def _build_instructions(apps: list["UseCaseResources"]) -> str:
+    """Build server-level discovery instructions from the configured apps."""
+    if len(apps) == 1:
+        app = apps[0]
+        description = f" — {app.description}" if app.description else ""
+        service_label = "service" if len(app.services) == 1 else "services"
+        return (
+            f"This MCP server exposes one UseCase app: '{app.name}'"
+            f"{description} ({len(app.services)} {service_label}). "
+            "Calls to describe_compose_schema, describe_compose_method, and "
+            "compose_query accept an optional app_name; omit it to use this app."
+        )
+
+    lines = [
+        "This MCP server exposes multiple UseCase apps. Pass app_name to "
+        "describe_compose_schema, describe_compose_method, and compose_query "
+        "to select one:",
+    ]
+    for app in apps:
+        description = f" — {app.description}" if app.description else ""
+        service_label = "service" if len(app.services) == 1 else "services"
+        lines.append(
+            f"- {app.name}{description} ({len(app.services)} {service_label})"
+        )
+    return "\n".join(lines)
 
 
 async def _extract_context(

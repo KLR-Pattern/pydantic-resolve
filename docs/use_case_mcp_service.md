@@ -1,5 +1,5 @@
 ---
-description: Expose UseCase business operations to AI agents via MCP — same compose surface as the GraphQL layer, but operation-first (RPC-style) rather than entity-graph-first. Lets agents discover operations through a 4-layer progressive disclosure.
+description: Expose UseCase business operations to AI agents via MCP — same compose surface as the GraphQL layer, but operation-first (RPC-style) rather than entity-graph-first. App metadata is published in initialization instructions, with three progressive-disclosure tools.
 ---
 
 # UseCase MCP Service
@@ -26,8 +26,7 @@ class TaskService(UseCaseService):
 You want AI agents to discover and call these methods through a standard MCP protocol:
 
 ```
-Agent → "What apps are available?"
-      → list_apps() → ["project"]
+Agent → MCP initialization instructions → available apps (e.g. ["project"])
 
 Agent → "What can TaskService do?"
       → describe_compose_schema("project")
@@ -120,11 +119,11 @@ mcp.run(transport="streamable-http", port=8080)  # (4)
 3.  Pass service classes directly — no need to instantiate them.
 4.  Starts an HTTP server that MCP clients connect to.
 
-Because this example configures one app, `app_name` is optional in `describe_compose_schema`, `describe_compose_method`, and `compose_query`: agents may pass `"project"` or omit it to target the sole app. `list_apps` still returns the app's `name`, `description`, and `services_count`. With multiple apps, `app_name` is required.
+Because this example configures one app, `app_name` is optional in `describe_compose_schema`, `describe_compose_method`, and `compose_query`: agents may pass `"project"` or omit it to target the sole app. App metadata (`name`, `description`, service count) is published in the server's initialization `instructions`. With multiple apps, `app_name` is required.
 
 ## How the Discovery Works
 
-The MCP server exposes four tools that guide AI agents through a discovery funnel:
+The MCP server publishes available apps in its initialization `instructions` and exposes three tools that guide AI agents through a discovery funnel:
 
 ```mermaid
 sequenceDiagram
@@ -132,8 +131,7 @@ sequenceDiagram
     participant M as MCP Server
     participant S as TaskService
 
-    A->>M: list_apps()
-    M-->>A: ["project"]
+    M-->>A: initialize instructions (apps: project — Project management)
 
     A->>M: describe_compose_schema("project")
     M-->>A: services, method names (no types)
@@ -147,14 +145,13 @@ sequenceDiagram
     M-->>A: {TaskService: {get_task: {title, owner: {name}}}}
 ```
 
-1.  `list_apps` — cheap app discovery (names + service counts).
-2.  `describe_compose_schema` — list services and methods for an app (compact: names + descriptions only).
-3.  `describe_compose_method` — full detail for one method: args, return type, and an `sdl` string showing the method signature plus every nested DTO reachable from its return type.
-4.  `compose_query` — execute a GraphQL data query against the compose surface. Fixed 3-level hierarchy: `Query → Service → Method → DTO field selection`.
+1.  `describe_compose_schema` — list services and methods for an app (compact: names + descriptions only).
+2.  `describe_compose_method` — full detail for one method: args, return type, and an `sdl` string showing the method signature plus every nested DTO reachable from its return type.
+3.  `compose_query` — execute a GraphQL data query against the compose surface. Fixed 3-level hierarchy: `Query → Service → Method → DTO field selection`.
 
 !!! tip "Schema discovery is not introspection"
 
-    `compose_query` rejects GraphQL introspection (`__schema`, `__type`, `__typename`). Schema discovery flows through Layers 2 and 3. The `sdl` field in `describe_compose_method` is the source of truth for valid field names — top-level and nested alike.
+    `compose_query` rejects GraphQL introspection (`__schema`, `__type`, `__typename`). Schema discovery flows through `describe_compose_schema` and `describe_compose_method`. The `sdl` field in `describe_compose_method` is the source of truth for valid field names — top-level and nested alike.
 
 ## FromContext: Inject Request Context
 

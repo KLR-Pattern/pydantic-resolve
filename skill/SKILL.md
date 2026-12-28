@@ -467,14 +467,14 @@ async def get_sprints():
 | # | 验收项 | 验证方式 |
 |---|--------|----------|
 | 1 | REST 端点返回的响应字段符合 DTO 定义（FK 隐藏、关系字段包含） | curl GET endpoint |
-| 2 | MCP 四层渐进式披露完整：discover → inspect → execute | MCP 客户端调用 |
+| 2 | MCP 渐进式发现完整：instructions → discover → inspect → execute | MCP 客户端调用 |
 | 3 | GraphQL 查询仍然正常工作 | GraphiQL |
 
 **V 升 — 逐条回查验收:**
 
 - [ ] 1. REST：`curl /api/tasks` 返回字段符合 TaskSummary DTO，不含 sprint_id/owner_id
 - [ ] 2. REST：`curl /api/sprints` 返回 SprintSummary 含 task_count 和 contributor_names
-- [ ] 3. MCP：依次调用 list_apps → describe_compose_schema → describe_compose_method → compose_query（单应用时 `app_name` 可省略，多应用时必填）
+- [ ] 3. MCP：从初始化 instructions 获取可用 apps，依次调用 describe_compose_schema → describe_compose_method → compose_query（单应用时 `app_name` 可省略，多应用时必填）
 - [ ] 4. GraphQL：list_sprints 返回相同数据
 
 ## 阶段间变化对照

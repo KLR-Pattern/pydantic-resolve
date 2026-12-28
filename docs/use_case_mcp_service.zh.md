@@ -1,5 +1,5 @@
 ---
-description: 把 UseCase 业务操作通过 MCP 暴露给 AI Agent——与 GraphQL 层同一套 compose 接口，但按操作优先（RPC 风格）而非实体图优先。Agent 通过 4 层渐进式披露发现操作。
+description: 把 UseCase 业务操作通过 MCP 暴露给 AI Agent——与 GraphQL 层同一套 compose 接口，但按操作优先（RPC 风格）而非实体图优先。应用元数据在初始化 instructions 中发布，并提供三个渐进式发现工具。
 ---
 
 # UseCase MCP 服务
@@ -90,29 +90,29 @@ mcp = create_use_case_graphql_mcp_server(
 mcp.run(transport="streamable-http", port=8080)
 ```
 
-这个示例只配置了一个应用，因此 `describe_compose_schema`、`describe_compose_method`、`compose_query` 中的 `app_name` 可省略：传 `"project"` 或省略都会使用唯一应用。`list_apps` 仍然返回该应用的 `name`、`description` 和 `services_count`。配置多个应用时 `app_name` 必填。
+这个示例只配置了一个应用，因此 `describe_compose_schema`、`describe_compose_method`、`compose_query` 中的 `app_name` 可省略：传 `"project"` 或省略都会使用唯一应用。应用元数据（`name`、`description`、服务数量）发布在服务初始化的 `instructions` 中。配置多个应用时 `app_name` 必填。
 
 ## 渐进式发现
 
-MCP 服务提供四个工具，构成一个发现漏斗：
+MCP 服务在初始化的 `instructions` 中发布可用应用，并提供三个工具构成发现漏斗：
 
 ```
-Layer 1: list_apps              → "有哪些应用？"
-Layer 2: describe_compose_schema → "这个应用有哪些 service 和 method？"
-Layer 3: describe_compose_method → "这个方法的参数、返回类型、字段树是什么？"
-Layer 4: compose_query           → "对 compose surface 执行 GraphQL 查询"
+初始化 instructions: 可用 apps 及描述
+Step 1: describe_compose_schema → "这个应用有哪些 service 和 method？"
+Step 2: describe_compose_method → "这个方法的参数、返回类型、字段树是什么？"
+Step 3: compose_query           → "对 compose surface 执行 GraphQL 查询"
 ```
 
 调用流程示例：
 
-1. Agent 调用 `list_apps` → 发现 `["project"]`
+1. Agent 从初始化 instructions 看到 `project` 应用信息
 2. Agent 调用 `describe_compose_schema(app_name="project")` → 看到 services 和 methods 的紧凑列表（名称 + 类型 + 描述）
 3. Agent 调用 `describe_compose_method(app_name="project", service_name="TaskService", method_name="get_task")` → 看到参数、返回类型和 SDL（包含返回 DTO 及其所有嵌套 DTO）
 4. Agent 调用 `compose_query(app_name="project", query="{ TaskService { get_task(task_id: 1) { title owner { name } } } }")` → 获得结构化结果
 
 `describe_compose_method` 返回的 `sdl` 字段是字段名的唯一真相来源 —— 顶层和嵌套字段都在里面。
 
-`compose_query` 拒绝 GraphQL introspection（`__schema`、`__type`、`__typename`），schema 发现走 Layer 2 + 3。查询固定为 3 层结构：`Query → Service → Method → DTO 字段选择`，每个 service 下的 method 可以并发执行（mutation 串行）。
+`compose_query` 拒绝 GraphQL introspection（`__schema`、`__type`、`__typename`），schema 发现走 `describe_compose_schema` 和 `describe_compose_method`。查询固定为 3 层结构：`Query → Service → Method → DTO 字段选择`，每个 service 下的 method 可以并发执行（mutation 串行）。
 
 ## FromContext：注入请求上下文
 

@@ -1,5 +1,5 @@
 ---
-description: create_use_case_graphql_mcp_server 的 API 参考——把 UseCase 业务操作通过 MCP 暴露给 AI Agent，复用与 ERD 驱动 MCP 服务相同的 4 层渐进式披露。
+description: create_use_case_graphql_mcp_server 的 API 参考——把 UseCase 业务操作通过 MCP 暴露给 AI Agent，应用元数据通过初始化 instructions 发布，并提供三个渐进式发现工具。
 ---
 
 # UseCase MCP API
@@ -17,7 +17,7 @@ mcp = create_use_case_graphql_mcp_server(
 ) -> "FastMCP"
 ```
 
-创建一个 MCP 服务，通过 4 层渐进式发现将 `UseCaseService` 方法暴露给 AI agent，数据层使用 GraphQL 字符串风格。
+创建一个 MCP 服务，通过渐进式发现将 `UseCaseService` 方法暴露给 AI agent：应用元数据发布在服务初始化的 `instructions` 中，三个工具负责 schema 发现与执行。
 
 | 参数 | 类型 | 说明 |
 |------|------|------|
@@ -26,7 +26,7 @@ mcp = create_use_case_graphql_mcp_server(
 
 返回配置好的 `FastMCP` 服务实例。
 
-当 `apps` 只包含一个应用时，`describe_compose_schema`、`describe_compose_method`、`compose_query` 中的 `app_name` 为可选参数，省略时默认使用该应用。`list_apps` 仍然可用，并返回应用元数据。配置多个应用时 `app_name` 必填，省略会返回 `validation_error` 并列出可用应用。
+当 `apps` 只包含一个应用时，`describe_compose_schema`、`describe_compose_method`、`compose_query` 中的 `app_name` 为可选参数，省略时默认使用该应用。应用元数据（`name`、`description`、服务数量）发布在服务初始化的 `instructions` 中。配置多个应用时 `app_name` 必填，省略会返回 `validation_error` 并列出可用应用。
 
 ```python
 mcp = create_use_case_graphql_mcp_server(
@@ -166,36 +166,27 @@ class TaskService(UseCaseService):
 - 如果 context 中不存在但参数有默认值，使用默认值
 - `FromContext` 参数不能通过 GraphQL 查询参数传入
 
+## 初始化 Instructions
+
+可用应用发布在 MCP 初始化结果的 `instructions` 字段中（包含 `name`、`description`、服务数量），例如：
+
+```text
+This MCP server exposes one UseCase app: 'project' — Project management (2 services). Calls to describe_compose_schema, describe_compose_method, and compose_query accept an optional app_name; omit it to use this app.
+```
+
+配置多个应用时，instructions 会列出每个应用并说明必须通过 `app_name` 选择目标。没有 `list_apps` 工具。
+
 ## 渐进式发现工具
 
-MCP 服务注册四个工具，构成一个发现漏斗：从便宜的广度扫描到昂贵的精确查询。
+MCP 服务注册三个工具，构成一个发现漏斗：从便宜的广度扫描到昂贵的精确查询。
 
-| 工具 | 层级 | 说明 |
+| 工具 | 步骤 | 说明 |
 |------|------|------|
-| `list_apps` | 1 | 廉价的应用发现 — 名称 + 服务数量 |
-| `describe_compose_schema` | 2 | 单应用的 service + method 列表（不含参数 / 类型 / DTO 字段） |
-| `describe_compose_method` | 3 | 单方法的详细信息：参数、返回类型，以及包含完整类型树的 SDL 字符串 |
-| `compose_query` | 4 | 对 compose surface 执行 GraphQL 数据查询 |
+| `describe_compose_schema` | 1 | 每个应用的 service + method 列表（不含参数 / 类型 / DTO 字段） |
+| `describe_compose_method` | 2 | 单方法的详细信息：参数、返回类型，以及包含完整类型树的 SDL 字符串 |
+| `compose_query` | 3 | 对 compose surface 执行 GraphQL 数据查询 |
 
-漏斗故意推迟详细类型信息的加载，直到 agent 选定具体方法。Schema 发现走 Layer 2 + 3 —— `compose_query` 拒绝 GraphQL introspection（`__schema`、`__type`、`__typename`），并指向 `describe_compose_schema`。
-
-### list_apps
-
-```python
-list_apps() -> dict
-```
-
-返回所有已配置应用的元数据。
-
-```python
-{
-  "success": True,
-  "data": [
-    {"name": "project", "description": "...", "services_count": 3}
-  ],
-  "hint": "Use describe_compose_schema(app_name='project') ..."
-}
-```
+漏斗故意推迟详细类型信息的加载，直到 agent 选定具体方法。Schema 发现走 `describe_compose_schema` 和 `describe_compose_method` —— `compose_query` 拒绝 GraphQL introspection（`__schema`、`__type`、`__typename`），并指向 `describe_compose_schema`。
 
 ### describe_compose_schema
 

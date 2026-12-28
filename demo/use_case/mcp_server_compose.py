@@ -1,10 +1,11 @@
 """GraphQL compose UseCase MCP server for Sprint/Task/User management.
 
-Demonstrates the GraphQL-string MCP style with 4-layer progressive
-disclosure: ``list_apps`` → ``describe_compose_schema`` (services +
-methods) → ``describe_compose_method`` (single method's args / returns
-/ fields) → ``compose_query`` (data only; introspection is rejected,
-schema discovery is via Layer 2/3).
+Demonstrates the GraphQL-string MCP style with progressive disclosure:
+available apps are published in the MCP initialization ``instructions``,
+then ``describe_compose_schema`` (services + methods) →
+``describe_compose_method`` (single method's args / returns / fields) →
+``compose_query`` (data only; introspection is rejected, schema discovery
+is via the discovery tools).
 """
 
 from pydantic_resolve.use_case import (
