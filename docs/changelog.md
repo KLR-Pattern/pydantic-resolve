@@ -1,5 +1,5 @@
 ---
-description: "Release-by-release changelog for pydantic-resolve, following semver — major for breaking changes, minor for new features, patch for bug fixes. Most recent: 6.4.0."
+description: "Release-by-release changelog for pydantic-resolve, following semver — major for breaking changes, minor for new features, patch for bug fixes. Most recent: 6.5.0."
 ---
 
 # Changelog
@@ -8,10 +8,17 @@ description: "Release-by-release changelog for pydantic-resolve, following semve
 - **Minor (x.Y.0)**: New features, backward compatible
 - **Patch (x.y.Z)**: Bug fixes and minor improvements
 
-## Unreleased
+## 6.5
 
-- Make `app_name` optional for UseCase MCP `describe_compose_schema`, `describe_compose_method`, and `compose_query` when the server is configured with a single app; multiple apps still require `app_name`.
-- Move UseCase MCP app discovery (`name`, `description`, service count) into the FastMCP initialization `instructions` and remove the `list_apps` tool; the server now exposes three tools.
+### 6.5.0 (2026-12-28)
+
+UseCase MCP discovery and routing release: app metadata moves into FastMCP initialization instructions (three tools remain), and `app_name` becomes optional for single-app servers.
+
+- feat:
+  - **App metadata via MCP initialization instructions** (#330): `create_use_case_graphql_mcp_server` publishes each configured app's `name`, `description`, and service count in the FastMCP initialization `instructions`. Single-app servers state that `app_name` is optional; multi-app servers list the available apps and keep `app_name` required. The `list_apps` tool is removed — the UseCase MCP surface now exposes three tools (`describe_compose_schema`, `describe_compose_method`, `compose_query`).
+  - **Optional `app_name` for single-app UseCase MCP servers** (#329): `describe_compose_schema`, `describe_compose_method`, and `compose_query` accept `app_name: str | None = None`. When exactly one app is configured, omitting it targets that app; an explicit unknown name still returns `app_not_found`. Multiple apps require `app_name`; omitting it returns `validation_error` listing available apps.
+- fix:
+  - **Demo `get_board_defaults` returns a valid default board** (#330): the demo service now supplies `BoardFilter()` so the required `column_filter` field is present.
 
 ## 6.4
 
