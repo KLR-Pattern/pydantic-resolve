@@ -2,7 +2,7 @@ import os
 import asyncio
 from dataclasses import dataclass
 from inspect import iscoroutine
-from typing import TypeVar, Callable, Any
+from typing import TypeVar, Callable, Any, Iterable
 from aiodataloader import DataLoader
 from types import MappingProxyType
 
@@ -205,8 +205,8 @@ class Resolver:
         path.reverse()
         return path
 
-    def _make_nodes(self, items: list, parent: object, ancestor_context: dict) -> list[_Node]:
-        """Create _Node wrappers for a list of items."""
+    def _make_nodes(self, items: Iterable, parent: object, ancestor_context: dict) -> list[_Node]:
+        """Create _Node wrappers for an iterable of items."""
         nodes = []
         cache = self._kls_path_cache
         for item in items:
@@ -238,33 +238,23 @@ class Resolver:
 
     def _collect_children(self, val: object, parent: object, ancestor_context: dict) -> list[_Node]:
         """Collect Pydantic model instances from a resolved value as next-level nodes."""
-        children = []
-        cache = self._kls_path_cache
-        if val is None:
-            return children
-        if isinstance(val, (list, tuple)):
-            for item in val:
-                if analysis.is_acceptable_instance(item):
-                    kls = item.__class__
-                    kls_path = cache.get(kls)
-                    if kls_path is None:
-                        kls_path = class_util.get_kls_full_name(kls)
-                    children.append(_Node(
-                        node=item, kls=kls,
-                        kls_path=kls_path,
-                        parent=parent, ancestor_context=ancestor_context,
-                    ))
-        elif analysis.is_acceptable_instance(val):
-            kls = val.__class__
-            kls_path = cache.get(kls)
-            if kls_path is None:
-                kls_path = class_util.get_kls_full_name(kls)
-            children.append(_Node(
-                node=val, kls=kls,
-                kls_path=kls_path,
-                parent=parent, ancestor_context=ancestor_context,
-            ))
-        return children
+        if not isinstance(val, (list, tuple)):
+            return self._make_nodes([val], parent, ancestor_context)
+
+        active = set()
+
+        def flatten(items):
+            if id(items) in active:
+                return
+            active.add(id(items))
+            for item in items:
+                if isinstance(item, (list, tuple)):
+                    yield from flatten(item)
+                else:
+                    yield item
+            active.remove(id(items))
+
+        return self._make_nodes(flatten(val), parent, ancestor_context)
 
     async def _do_resolve(self, job: _ResolveJob, node_to_bn: dict[int, _Node]) -> tuple[_Node, object]:
         """Execute a single resolve job. Set value on node, return (bn, val) for deferred child collection."""

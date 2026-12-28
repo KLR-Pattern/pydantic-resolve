@@ -175,3 +175,72 @@ async def test_5():
     with pytest.raises(ValidationError):
         await Resolver().resolve(classroom)
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('resolved', [False, True])
+@pytest.mark.parametrize('matrix', [
+    [[], [[-7, 1000000, -7, 0], [], [42]], [[]], [[-999999]]],
+    [[], [[]], []],
+])
+async def test_nested_lists_of_models(resolved, matrix):
+    visited = []
+
+    class Leaf(BaseModel):
+        value: int
+        doubled: int = 1111
+        final: int = 1111
+
+        def resolve_doubled(self, parent):
+            visited.append(self.value)
+            return self.value * 2 + parent.offset
+
+        def post_final(self):
+            return self.doubled + 1
+
+    class ExistingBox(BaseModel):
+        offset: int = 3
+        matrix: list[list[list[Leaf]]]
+        simple: list[Leaf]
+
+    class ResolvedBox(BaseModel):
+        offset: int = 3
+        matrix: list[list[list[Leaf]]] = []
+        simple: list[Leaf]
+
+        def resolve_matrix(self):
+            return payload
+
+    payload = [[[{'value': value} for value in row] for row in plane] for plane in matrix]
+    if resolved:
+        box = ResolvedBox(simple=[{'value': 11}])
+    else:
+        box = ExistingBox(matrix=payload, simple=[{'value': 11}])
+
+    result = await Resolver().resolve(box)
+
+    def expected_leaf(value):
+        return {'value': value, 'doubled': value * 2 + 3, 'final': value * 2 + 4}
+
+    expected = [[[expected_leaf(value) for value in row] for row in plane] for plane in matrix]
+    assert result.model_dump()['matrix'] == expected
+    assert result.model_dump()['simple'] == [expected_leaf(11)]
+    assert visited == [value for plane in matrix for row in plane for value in row] + [11]
+
+
+@pytest.mark.asyncio
+async def test_nested_lists_of_models_shared_sequence():
+    class Item(BaseModel):
+        value: int = 0
+
+        def resolve_value(self):
+            return 7
+
+    class Container(BaseModel):
+        rows: list[list[Item]]
+
+    shared = [Item()]
+    rows = [shared, shared]
+    rows.append(rows)
+    container = Container.model_construct(rows=rows)
+    await Resolver().resolve(container)
+    assert shared[0].value == 7
