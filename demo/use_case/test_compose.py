@@ -186,6 +186,27 @@ async def test_compose_unknown_service_error():
 
 
 @pytest.mark.asyncio
+async def test_get_board_defaults_returns_valid_board():
+    app = _make_manager().get_app("sprint")
+    result = await app.compose(
+        """
+        {
+          SprintService {
+            get_board_defaults {
+              name
+              column_filter { status keyword }
+            }
+          }
+        }
+        """
+    )
+    assert result["errors"] == []
+    board = result["data"]["SprintService"]["get_board_defaults"]
+    assert board["name"] == "Default Board"
+    assert board["column_filter"] == {"status": "todo", "keyword": ""}
+
+
+@pytest.mark.asyncio
 async def test_dual_use_dto_describe_and_execute_closed_loop():
     """A BaseModel used as both a return type and a method arg
     (``SprintBoard``) must stay consistent across the whole MCP loop:
