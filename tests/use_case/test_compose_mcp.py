@@ -1,11 +1,10 @@
 """Tests for the UseCase GraphQL compose MCP server.
 
-Covers ``create_use_case_graphql_mcp_server`` 4-layer progressive
-disclosure:
-- Layer 1: ``list_apps`` (cheap app discovery)
-- Layer 2: ``describe_compose_schema`` (services + method listing)
-- Layer 3: ``describe_compose_method`` (per-method detail)
-- Layer 4: ``compose_query`` (data execution; introspection rejected)
+Covers ``create_use_case_graphql_mcp_server`` progressive disclosure:
+- App discovery via FastMCP initialization instructions
+- ``describe_compose_schema`` (services + method listing)
+- ``describe_compose_method`` (per-method detail)
+- ``compose_query`` (data execution; introspection rejected)
 """
 
 from __future__ import annotations
@@ -204,34 +203,52 @@ def mcp_server_with_empty_extractor():
 
 
 # ──────────────────────────────────────────────────
-# Layer 1: list_apps
+# Initialization instructions: app discovery
 # ──────────────────────────────────────────────────
 
 
-class TestListApps:
+class TestInstructions:
     @pytest.mark.asyncio
-    async def test_returns_app_metadata(self, mcp_server):
-        result = await mcp_server.call_tool("list_apps", {})
-        body = json.loads(result.content[0].text)
-        assert body["success"] is True
-        assert body["data"] == [
-            {
-                "name": "project",
-                "description": "Project management",
-                "services_count": 2,
-            }
-        ]
+    async def test_single_app_metadata_in_instructions(self, mcp_server):
+        async with Client(mcp_server) as client:
+            instructions = client.initialize_result.instructions
+            tools = {tool.name for tool in await client.list_tools()}
+        assert instructions is not None
+        assert "project" in instructions
+        assert "Project management" in instructions
+        assert "2 services" in instructions
+        assert "optional app_name" in instructions
+        assert "list_apps" not in tools
 
     @pytest.mark.asyncio
-    async def test_hint_points_to_describe_compose_schema(self, mcp_server):
-        result = await mcp_server.call_tool("list_apps", {})
-        body = json.loads(result.content[0].text)
-        assert "describe_compose_schema" in body["hint"]
-        assert "project" in body["hint"]
+    async def test_multi_app_metadata_in_instructions(self):
+        server = create_use_case_graphql_mcp_server(
+            apps=[
+                UseCaseAppConfig(
+                    name="project",
+                    description="Project management",
+                    services=[TaskService],
+                ),
+                UseCaseAppConfig(
+                    name="other",
+                    description="Other app",
+                    services=[SprintService],
+                ),
+            ]
+        )
+        async with Client(server) as client:
+            instructions = client.initialize_result.instructions
+        assert instructions is not None
+        assert "multiple UseCase apps" in instructions
+        assert "project" in instructions
+        assert "Project management" in instructions
+        assert "other" in instructions
+        assert "Other app" in instructions
+        assert "1 service)" in instructions
 
 
 # ──────────────────────────────────────────────────
-# Layer 2: describe_compose_schema (services + methods listing only)
+# describe_compose_schema (services + methods listing only)
 # ──────────────────────────────────────────────────
 
 
@@ -741,7 +758,6 @@ async def test_app_name_optional_in_single_app_tool_schemas(single_app_config):
     async with Client(server) as client:
         tools = {tool.name: tool for tool in await client.list_tools()}
     assert set(tools) == {
-        "list_apps",
         "describe_compose_schema",
         "describe_compose_method",
         "compose_query",
@@ -799,17 +815,14 @@ async def test_single_app_calls_match_explicit_app_name(single_app_config):
 
 
 @pytest.mark.asyncio
-async def test_single_app_list_apps_still_exposes_metadata(single_app_config):
+async def test_single_app_instructions_expose_description(single_app_config):
     server = create_use_case_graphql_mcp_server([single_app_config])
-    result = await server.call_tool("list_apps", {})
-    body = json.loads(result.content[0].text)
-    assert body["data"] == [
-        {
-            "name": "project",
-            "description": "Project management",
-            "services_count": 2,
-        }
-    ]
+    async with Client(server) as client:
+        instructions = client.initialize_result.instructions
+    assert instructions is not None
+    assert "project" in instructions
+    assert "Project management" in instructions
+    assert "2 services" in instructions
 
 
 @pytest.mark.asyncio

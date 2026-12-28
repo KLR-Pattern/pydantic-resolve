@@ -10,7 +10,8 @@ description: "Release-by-release changelog for pydantic-resolve, following semve
 
 ## Unreleased
 
-- Make `app_name` optional for UseCase MCP `describe_compose_schema`, `describe_compose_method`, and `compose_query` when the server is configured with a single app; omitted, they target that app. `list_apps` and app metadata remain available. Multiple apps still require `app_name`.
+- Make `app_name` optional for UseCase MCP `describe_compose_schema`, `describe_compose_method`, and `compose_query` when the server is configured with a single app; multiple apps still require `app_name`.
+- Move UseCase MCP app discovery (`name`, `description`, service count) into the FastMCP initialization `instructions` and remove the `list_apps` tool; the server now exposes three tools.
 
 ## 6.4
 

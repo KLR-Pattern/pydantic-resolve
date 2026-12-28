@@ -4,10 +4,12 @@ This module provides the UseCase GraphQL MCP server factory for
 exposing UseCaseService business services to AI agents:
 
 - ``create_use_case_graphql_mcp_server`` — GraphQL string style with
-  4-layer progressive disclosure: ``list_apps`` (cheap discovery) →
-  ``describe_compose_schema`` (service + method listing) →
-  ``describe_compose_method`` (per-method detail: args / returns /
-  SDL with full type tree) → ``compose_query`` (data execution).
+  progressive disclosure: available apps (name / description / service
+  count) are published in the MCP initialization ``instructions``, and
+  three tools expose the compose surface: ``describe_compose_schema``
+  (service + method listing) → ``describe_compose_method`` (per-method
+  detail: args / returns / SDL with full type tree) → ``compose_query``
+  (data execution).
 
 Common Components:
 - UseCaseService: Base class for defining business services

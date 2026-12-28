@@ -282,7 +282,7 @@ class SprintService(UseCaseService):
     @query
     async def get_board_defaults(cls) -> SprintBoard:
         """Get the default sprint board configuration."""
-        return SprintBoard(name="Default Board")
+        return SprintBoard(name="Default Board", column_filter=BoardFilter())
 
     @mutation
     async def save_board(cls, board: SprintBoard) -> SprintBoard:

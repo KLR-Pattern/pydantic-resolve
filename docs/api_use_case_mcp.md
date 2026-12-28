@@ -1,5 +1,5 @@
 ---
-description: API reference for create_use_case_graphql_mcp_server — expose UseCase business operations to AI agents through MCP, using the same 4-layer progressive disclosure as the ERD-driven MCP server.
+description: API reference for create_use_case_graphql_mcp_server — expose UseCase business operations to AI agents through MCP, with app metadata in initialization instructions and three progressive-disclosure tools.
 ---
 
 # UseCase MCP API
@@ -17,7 +17,7 @@ mcp = create_use_case_graphql_mcp_server(
 ) -> "FastMCP"
 ```
 
-Creates an MCP server that exposes `UseCaseService` methods to AI agents via a 4-layer progressive disclosure pattern using GraphQL-string style for the data layer.
+Creates an MCP server that exposes `UseCaseService` methods to AI agents via progressive disclosure: app metadata is published in the server's initialization `instructions`, and three tools handle schema discovery and execution.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
@@ -26,7 +26,7 @@ Creates an MCP server that exposes `UseCaseService` methods to AI agents via a 4
 
 Returns a configured `FastMCP` server instance.
 
-When `apps` contains a single app, `app_name` is optional on `describe_compose_schema`, `describe_compose_method`, and `compose_query`; omitting it targets that app. `list_apps` remains available and exposes app metadata. With multiple apps, `app_name` is required and omitting it returns a `validation_error` listing available apps.
+When `apps` contains a single app, `app_name` is optional on `describe_compose_schema`, `describe_compose_method`, and `compose_query`; omitting it targets that app. App metadata (`name`, `description`, service count) is published in the server's initialization `instructions`. With multiple apps, `app_name` is required and omitting it returns a `validation_error` listing available apps.
 
 ```python
 mcp = create_use_case_graphql_mcp_server(
@@ -166,36 +166,27 @@ class TaskService(UseCaseService):
 - If the context key is missing and the parameter has a default, the default is used
 - `FromContext` parameters cannot be supplied via GraphQL query arguments
 
+## Initialization Instructions
+
+Available apps are published in the MCP initialize result's `instructions` field (`name`, `description`, service count), for example:
+
+```text
+This MCP server exposes one UseCase app: 'project' — Project management (2 services). Calls to describe_compose_schema, describe_compose_method, and compose_query accept an optional app_name; omit it to use this app.
+```
+
+With multiple apps, the instructions list each app and explain that `app_name` is required to select one. There is no `list_apps` tool.
+
 ## Progressive Disclosure Tools
 
-The MCP server registers four tools, organized as a discovery funnel from cheap (broad) to expensive (precise):
+The MCP server registers three tools, organized as a discovery funnel from cheap (broad) to expensive (precise):
 
-| Tool | Layer | Description |
-|------|-------|-------------|
-| `list_apps` | 1 | Cheap app discovery — names + service counts |
-| `describe_compose_schema` | 2 | Per-app service + method listing (no args / types / DTO fields) |
-| `describe_compose_method` | 3 | Per-method detail: args, return type, and an SDL string with the full type tree |
-| `compose_query` | 4 | Execute a GraphQL data query against the compose surface |
+| Tool | Step | Description |
+|------|------|-------------|
+| `describe_compose_schema` | 1 | Per-app service + method listing (no args / types / DTO fields) |
+| `describe_compose_method` | 2 | Per-method detail: args, return type, and an SDL string with the full type tree |
+| `compose_query` | 3 | Execute a GraphQL data query against the compose surface |
 
-The funnel intentionally delays loading detailed type information until the agent has selected a specific method. Schema discovery is via Layers 2 + 3 — `compose_query` rejects GraphQL introspection (`__schema`, `__type`, `__typename`) and points back to `describe_compose_schema`.
-
-### list_apps
-
-```python
-list_apps() -> dict
-```
-
-Returns metadata for every configured application.
-
-```python
-{
-  "success": True,
-  "data": [
-    {"name": "project", "description": "...", "services_count": 3}
-  ],
-  "hint": "Use describe_compose_schema(app_name='project') ..."
-}
-```
+The funnel intentionally delays loading detailed type information until the agent has selected a specific method. Schema discovery is via `describe_compose_schema` and `describe_compose_method` — `compose_query` rejects GraphQL introspection (`__schema`, `__type`, `__typename`) and points back to `describe_compose_schema`.
 
 ### describe_compose_schema
 

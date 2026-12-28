@@ -1,8 +1,8 @@
 """Tests for UseCase compose — GraphQL-style multi-method composition.
 
-The MCP-tool surface (``list_apps`` → ``describe_compose_schema`` →
-``describe_compose_method`` → ``compose_query`` via the FastMCP server
-factory) lives in ``test_compose_mcp.py``. This file covers
+The MCP-tool surface (app metadata in initialization instructions, then
+``describe_compose_schema`` → ``describe_compose_method`` → ``compose_query``
+via the FastMCP server factory) lives in ``test_compose_mcp.py``. This file covers
 ``UseCaseResources.compose`` — the Python API used by the MCP tool, the
 HTTP GraphiQL demo, and direct callers.
 """
