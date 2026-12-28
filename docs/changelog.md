@@ -8,6 +8,10 @@ description: "Release-by-release changelog for pydantic-resolve, following semve
 - **Minor (x.Y.0)**: New features, backward compatible
 - **Patch (x.y.Z)**: Bug fixes and minor improvements
 
+## Unreleased
+
+- Make `app_name` optional for UseCase MCP `describe_compose_schema`, `describe_compose_method`, and `compose_query` when the server is configured with a single app; omitted, they target that app. `list_apps` and app metadata remain available. Multiple apps still require `app_name`.
+
 ## 6.4
 
 ### 6.4.0 (2026-12-24)

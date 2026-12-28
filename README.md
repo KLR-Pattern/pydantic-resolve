@@ -589,7 +589,7 @@ mcp = create_use_case_graphql_mcp_server(
 mcp.run()
 ```
 
-The MCP server uses a 4-layer progressive disclosure (`list_apps` → `describe_compose_schema` → `describe_compose_method` → `compose_query`) so the agent can discover operations and shape queries without flooding its tool list.
+The MCP server uses a 4-layer progressive disclosure (`list_apps` → `describe_compose_schema` → `describe_compose_method` → `compose_query`) so the agent can discover operations and shape queries without flooding its tool list. When only one app is configured, `app_name` is optional on the per-app tools and defaults to that app; `list_apps` still exposes its metadata.
 
 ### Visualization
 
