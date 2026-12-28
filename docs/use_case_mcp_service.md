@@ -120,6 +120,8 @@ mcp.run(transport="streamable-http", port=8080)  # (4)
 3.  Pass service classes directly — no need to instantiate them.
 4.  Starts an HTTP server that MCP clients connect to.
 
+Because this example configures one app, `app_name` is optional in `describe_compose_schema`, `describe_compose_method`, and `compose_query`: agents may pass `"project"` or omit it to target the sole app. `list_apps` still returns the app's `name`, `description`, and `services_count`. With multiple apps, `app_name` is required.
+
 ## How the Discovery Works
 
 The MCP server exposes four tools that guide AI agents through a discovery funnel:

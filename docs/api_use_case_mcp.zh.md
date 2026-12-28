@@ -26,6 +26,8 @@ mcp = create_use_case_graphql_mcp_server(
 
 返回配置好的 `FastMCP` 服务实例。
 
+当 `apps` 只包含一个应用时，`describe_compose_schema`、`describe_compose_method`、`compose_query` 中的 `app_name` 为可选参数，省略时默认使用该应用。`list_apps` 仍然可用，并返回应用元数据。配置多个应用时 `app_name` 必填，省略会返回 `validation_error` 并列出可用应用。
+
 ```python
 mcp = create_use_case_graphql_mcp_server(
     apps=[UseCaseAppConfig(name="project", services=[TaskService])]
@@ -198,10 +200,10 @@ list_apps() -> dict
 ### describe_compose_schema
 
 ```python
-describe_compose_schema(app_name: str) -> dict
+describe_compose_schema(app_name: str | None = None) -> dict
 ```
 
-列出某个应用下的 services 与 methods。紧凑格式：仅名称 + 类型 + 描述。当 app 配置了 `enable_mutation=False` 时 mutation 会被过滤掉。
+列出某个应用下的 services 与 methods。仅配置单应用时 `app_name` 可省略。紧凑格式：仅名称 + 类型 + 描述。当 app 配置了 `enable_mutation=False` 时 mutation 会被过滤掉。
 
 ```python
 {
@@ -225,9 +227,9 @@ describe_compose_schema(app_name: str) -> dict
 
 ```python
 describe_compose_method(
-    app_name: str,
     service_name: str,
     method_name: str,
+    app_name: str | None = None,
 ) -> dict
 ```
 
@@ -252,8 +254,8 @@ describe_compose_method(
 
 ```python
 compose_query(
-    app_name: str,
     query: str,
+    app_name: str | None = None,
 ) -> dict
 ```
 

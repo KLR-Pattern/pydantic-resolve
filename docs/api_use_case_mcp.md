@@ -26,6 +26,8 @@ Creates an MCP server that exposes `UseCaseService` methods to AI agents via a 4
 
 Returns a configured `FastMCP` server instance.
 
+When `apps` contains a single app, `app_name` is optional on `describe_compose_schema`, `describe_compose_method`, and `compose_query`; omitting it targets that app. `list_apps` remains available and exposes app metadata. With multiple apps, `app_name` is required and omitting it returns a `validation_error` listing available apps.
+
 ```python
 mcp = create_use_case_graphql_mcp_server(
     apps=[UseCaseAppConfig(name="project", services=[TaskService])]
@@ -198,10 +200,10 @@ Returns metadata for every configured application.
 ### describe_compose_schema
 
 ```python
-describe_compose_schema(app_name: str) -> dict
+describe_compose_schema(app_name: str | None = None) -> dict
 ```
 
-Lists services and methods for an app. Compact: names + kinds + descriptions only. Mutations are filtered out when the app has `enable_mutation=False`.
+Lists services and methods for an app. `app_name` may be omitted when only one app is configured. Compact: names + kinds + descriptions only. Mutations are filtered out when the app has `enable_mutation=False`.
 
 ```python
 {
@@ -225,9 +227,9 @@ Lists services and methods for an app. Compact: names + kinds + descriptions onl
 
 ```python
 describe_compose_method(
-    app_name: str,
     service_name: str,
     method_name: str,
+    app_name: str | None = None,
 ) -> dict
 ```
 
@@ -252,9 +254,9 @@ Returns detailed info for a single method: args (with types + defaults), return 
 
 ```python
 compose_query(
-    app_name: str,
     query: str,
     variables: dict[str, Any] | None = None,
+    app_name: str | None = None,
 ) -> dict
 ```
 

@@ -90,6 +90,8 @@ mcp = create_use_case_graphql_mcp_server(
 mcp.run(transport="streamable-http", port=8080)
 ```
 
+这个示例只配置了一个应用，因此 `describe_compose_schema`、`describe_compose_method`、`compose_query` 中的 `app_name` 可省略：传 `"project"` 或省略都会使用唯一应用。`list_apps` 仍然返回该应用的 `name`、`description` 和 `services_count`。配置多个应用时 `app_name` 必填。
+
 ## 渐进式发现
 
 MCP 服务提供四个工具，构成一个发现漏斗：

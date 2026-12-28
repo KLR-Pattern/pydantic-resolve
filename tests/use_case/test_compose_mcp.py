@@ -15,6 +15,7 @@ from enum import Enum
 from typing import Annotated, Optional
 
 import pytest
+from fastmcp import Client
 from pydantic import BaseModel, Field
 
 from pydantic_resolve import query, mutation
@@ -713,3 +714,197 @@ class TestComposeQueryWithContext:
         # _prepare_method_kwargs raises "Required FromContext parameter 'user_id'..."
         assert "user_id" in data["errors"][0]["message"]
         assert data["errors"][0]["extensions"]["code"] == "QUERY_FAILED"
+
+
+@pytest.fixture
+def single_app_config():
+    async def extract_context(ctx):
+        return {"user_id": 7}
+
+    return UseCaseAppConfig(
+        name="project",
+        description="Project management",
+        services=[TaskService, ContextService],
+        context_extractor=extract_context,
+        enable_mutation=False,
+    )
+
+
+@pytest.mark.asyncio
+async def test_app_name_optional_in_single_app_tool_schemas(single_app_config):
+    server = create_use_case_graphql_mcp_server([single_app_config])
+    expected_required = {
+        "describe_compose_schema": set(),
+        "describe_compose_method": {"service_name", "method_name"},
+        "compose_query": {"query"},
+    }
+    async with Client(server) as client:
+        tools = {tool.name: tool for tool in await client.list_tools()}
+    assert set(tools) == {
+        "list_apps",
+        "describe_compose_schema",
+        "describe_compose_method",
+        "compose_query",
+    }
+    for name, required in expected_required.items():
+        schema = tools[name].inputSchema
+        assert "app_name" in schema["properties"]
+        assert set(schema.get("required", [])) == required
+
+
+@pytest.mark.asyncio
+async def test_single_app_calls_match_explicit_app_name(single_app_config):
+    omitted_server = create_use_case_graphql_mcp_server([single_app_config])
+    explicit_server = create_use_case_graphql_mcp_server([single_app_config])
+    calls = [
+        ("describe_compose_schema", {}),
+        (
+            "describe_compose_method",
+            {"service_name": "TaskService", "method_name": "get_task"},
+        ),
+        (
+            "compose_query",
+            {
+                "query": """query ($id: Int!) {
+                TaskService { get_task(task_id: $id) { title } }
+                ContextService { get_my_tasks { title } }
+            }""",
+                "variables": {"id": 10},
+            },
+        ),
+    ]
+    results = []
+    async with Client(omitted_server) as omitted_client, Client(
+        explicit_server
+    ) as explicit_client:
+        for name, args in calls:
+            omitted = (await omitted_client.call_tool(name, args)).data
+            explicit = (
+                await explicit_client.call_tool(
+                    name, {"app_name": "project", **args}
+                )
+            ).data
+            assert omitted["success"] is explicit["success"] is True
+            assert omitted["data"] == explicit["data"]
+            results.append(omitted["data"])
+
+    assert {m["name"] for m in results[0]["services"]["TaskService"]["methods"]} == {
+        "get_task",
+        "list_tasks",
+    }
+    assert results[2] == {
+        "TaskService": {"get_task": {"title": "Task 10"}},
+        "ContextService": {"get_my_tasks": [{"title": "Task of 7"}] * 2},
+    }
+
+
+@pytest.mark.asyncio
+async def test_single_app_list_apps_still_exposes_metadata(single_app_config):
+    server = create_use_case_graphql_mcp_server([single_app_config])
+    result = await server.call_tool("list_apps", {})
+    body = json.loads(result.content[0].text)
+    assert body["data"] == [
+        {
+            "name": "project",
+            "description": "Project management",
+            "services_count": 2,
+        }
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool,args,error_type,message",
+    [
+        (
+            "describe_compose_method",
+            {"service_name": "Missing", "method_name": "x"},
+            "type_not_found",
+            "Service 'Missing' not found",
+        ),
+        (
+            "describe_compose_method",
+            {"service_name": "TaskService", "method_name": "create_task"},
+            "operation_not_found",
+            "mutations are disabled",
+        ),
+        (
+            "compose_query",
+            {"query": "{ Missing { x } }"},
+            "type_not_found",
+            "Service 'Missing' not found",
+        ),
+        (
+            "compose_query",
+            {"query": 'mutation { TaskService { create_task(title: "x") { id } } }'},
+            "operation_not_found",
+            "mutations are disabled",
+        ),
+        (
+            "compose_query",
+            {"query": "{ __schema { types { name } } }"},
+            "validation_error",
+            "Use describe_compose_schema",
+        ),
+    ],
+)
+async def test_single_app_errors_with_omitted_app_name(
+    single_app_config, tool, args, error_type, message
+):
+    server = create_use_case_graphql_mcp_server([single_app_config])
+    async with Client(server) as client:
+        result = (await client.call_tool(tool, args)).data
+    assert result["success"] is False
+    assert result["error_type"] == error_type
+    assert message in result["error"]
+
+
+@pytest.mark.asyncio
+async def test_single_app_can_execute_enabled_mutation():
+    server = create_use_case_graphql_mcp_server(
+        [UseCaseAppConfig(name="project", services=[TaskService])]
+    )
+    async with Client(server) as client:
+        result = await client.call_tool(
+            "compose_query",
+            {
+                "query": """mutation ($title: String!) {
+                    TaskService { create_task(title: $title) { id title } }
+                }""",
+                "variables": {"title": "New task"},
+            },
+        )
+    assert result.data["success"] is True
+    assert result.data["data"] == {
+        "TaskService": {"create_task": {"id": 99, "title": "New task"}}
+    }
+
+
+@pytest.mark.asyncio
+async def test_multi_app_requires_app_name():
+    server = create_use_case_graphql_mcp_server(
+        [
+            UseCaseAppConfig(name="project", services=[TaskService]),
+            UseCaseAppConfig(name="other", services=[SprintService]),
+        ]
+    )
+    async with Client(server) as client:
+        omitted = (await client.call_tool("describe_compose_schema", {})).data
+        provided = (
+            await client.call_tool("describe_compose_schema", {"app_name": "other"})
+        ).data
+        query_omitted = (
+            await client.call_tool(
+                "compose_query", {"query": "{ TaskService { list_tasks { id } } }"}
+            )
+        ).data
+
+    assert omitted["success"] is False
+    assert omitted["error_type"] == "validation_error"
+    assert "app_name is required" in omitted["error"]
+    assert "project" in omitted["error"]
+    assert "other" in omitted["error"]
+    assert provided["success"] is True
+    assert set(provided["data"]["services"]) == {"SprintService"}
+    assert query_omitted["success"] is False
+    assert query_omitted["error_type"] == "validation_error"

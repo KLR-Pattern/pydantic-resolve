@@ -56,7 +56,9 @@ def create_use_case_graphql_mcp_server(
 
     ``describe_compose_schema``, ``describe_compose_method``, and
     ``compose_query`` take ``app_name`` to target a specific app in
-    ``apps``; ``list_apps`` returns the list of valid app names.
+    ``apps``; ``list_apps`` returns the list of valid app names. When
+    ``apps`` contains a single app, ``app_name`` is optional and defaults
+    to that app.
 
     Args:
         apps: List of ``UseCaseAppConfig``.
@@ -73,6 +75,29 @@ def create_use_case_graphql_mcp_server(
     manager = UseCaseManager(apps)
     mcp = FastMCP(name)
 
+    def resolve_app(
+        app_name: str | None,
+    ) -> tuple["UseCaseResources | None", str | None, dict[str, Any] | None]:
+        """Resolve the target app, defaulting to the sole app when omitted."""
+        if app_name is None:
+            if len(manager.apps) == 1:
+                app = next(iter(manager.apps.values()))
+                return app, app.name, None
+            return None, None, create_error_response(
+                "app_name is required when multiple apps are configured. "
+                f"Available apps: {list(manager.apps.keys())}. "
+                "Use list_apps to discover them.",
+                MCPErrors.VALIDATION_ERROR,
+            )
+        try:
+            return manager.get_app(app_name), app_name, None
+        except ValueError:
+            return None, app_name, create_error_response(
+                f"App '{app_name}' not found. Available apps: "
+                f"{list(manager.apps.keys())}.",
+                MCPErrors.APP_NOT_FOUND,
+            )
+
     # Layer 1: cheap app discovery
     @mcp.tool()
     def list_apps() -> dict[str, Any]:
@@ -83,8 +108,10 @@ def create_use_case_graphql_mcp_server(
         - description: Application description
         - services_count: Number of services in the app
 
-        IMPORTANT: All subsequent tool calls require the ``app_name``
-        parameter. Choose an app_name from this list.
+        IMPORTANT: Subsequent tool calls accept the ``app_name``
+        parameter. It is required when multiple apps are configured and
+        optional when only one app is configured. Choose an app_name from
+        this list.
 
         Returns:
             Dictionary with ``success``, ``data`` (list of app metadata),
@@ -114,7 +141,7 @@ def create_use_case_graphql_mcp_server(
 
     # Layer 2: per-app service + method listing (cheap overview)
     @mcp.tool()
-    def describe_compose_schema(app_name: str) -> dict[str, Any]:
+    def describe_compose_schema(app_name: str | None = None) -> dict[str, Any]:
         """List services and methods for an app.
 
         Returns each service's name + description and its ``@query`` /
@@ -126,7 +153,8 @@ def create_use_case_graphql_mcp_server(
         Mutations are filtered out when the app has ``enable_mutation=False``.
 
         Args:
-            app_name: Name of the application (from ``list_apps``).
+            app_name: Name of the application (from ``list_apps``). Optional
+                when the server hosts a single app; omit to use that app.
 
         Returns:
             Dictionary with ``success``, ``data`` (nested
@@ -134,14 +162,9 @@ def create_use_case_graphql_mcp_server(
             a ``hint`` pointing to ``describe_compose_method``. On
             failure: ``success=False``, ``error``, ``error_type``.
         """
-        try:
-            app = manager.get_app(app_name)
-        except ValueError:
-            return create_error_response(
-                f"App '{app_name}' not found. Available apps: "
-                f"{list(manager.apps.keys())}.",
-                MCPErrors.APP_NOT_FOUND,
-            )
+        app, resolved_app_name, error = resolve_app(app_name)
+        if error is not None:
+            return error
 
         services: dict[str, Any] = {}
         for svc_name, svc_cls in app.services.items():
@@ -173,7 +196,7 @@ def create_use_case_graphql_mcp_server(
             "success": True,
             "data": {"services": services},
             "hint": (
-                f"Use describe_compose_method(app_name='{app_name}', "
+                f"Use describe_compose_method(app_name='{resolved_app_name}', "
                 f"service_name='{first_svc}', method_name='{first_method}') "
                 f"to inspect args / return type / DTO fields for a method."
             ),
@@ -182,7 +205,9 @@ def create_use_case_graphql_mcp_server(
     # Layer 3: per-method detail (args, returns, DTO fields)
     @mcp.tool()
     def describe_compose_method(
-        app_name: str, service_name: str, method_name: str
+        service_name: str,
+        method_name: str,
+        app_name: str | None = None,
     ) -> dict[str, Any]:
         """Get detailed info for a single method.
 
@@ -197,9 +222,10 @@ def create_use_case_graphql_mcp_server(
         method's signature before calling it via ``compose_query``.
 
         Args:
-            app_name: Name of the application (from ``list_apps``).
             service_name: Name of the service (from ``describe_compose_schema``).
             method_name: Name of the method (from ``describe_compose_schema``).
+            app_name: Name of the application (from ``list_apps``). Optional
+                when the server hosts a single app; omit to use that app.
 
         Returns:
             Dictionary with ``success``, ``data`` (``{name, kind,
@@ -207,19 +233,14 @@ def create_use_case_graphql_mcp_server(
             to ``compose_query``. On failure: ``success=False``,
             ``error``, ``error_type``.
         """
-        try:
-            app = manager.get_app(app_name)
-        except ValueError:
-            return create_error_response(
-                f"App '{app_name}' not found. Available apps: "
-                f"{list(manager.apps.keys())}.",
-                MCPErrors.APP_NOT_FOUND,
-            )
+        app, resolved_app_name, error = resolve_app(app_name)
+        if error is not None:
+            return error
 
         service_cls = app.services.get(service_name)
         if service_cls is None:
             return create_error_response(
-                f"Service '{service_name}' not found in app '{app_name}'. "
+                f"Service '{service_name}' not found in app '{resolved_app_name}'. "
                 f"Available services: {list(app.services.keys())}.",
                 MCPErrors.TYPE_NOT_FOUND,
             )
@@ -237,7 +258,7 @@ def create_use_case_graphql_mcp_server(
         if kind == "mutation" and not app.enable_mutation:
             return create_error_response(
                 f"Method '{method_name}' is a mutation and mutations are "
-                f"disabled for app '{app_name}'.",
+                f"disabled for app '{resolved_app_name}'.",
                 MCPErrors.OPERATION_NOT_FOUND,
             )
 
@@ -270,18 +291,18 @@ def create_use_case_graphql_mcp_server(
             "success": True,
             "data": method_info,
             "hint": (
-                f"Use compose_query(app_name='{app_name}', "
+                f"Use compose_query(app_name='{resolved_app_name}', "
                 f"query='{{ {service_name} {{ {method_name} {{ field }} }} }}') "
                 f"to execute."
             ),
         }
 
-    # Layer 3: data query execution
+    # Layer 4: data query execution
     @mcp.tool()
     async def compose_query(
-        app_name: str,
         query: str,
         variables: dict[str, Any] | None = None,
+        app_name: str | None = None,
         ctx: Context = None,  # type: ignore[assignment]
     ) -> dict[str, Any]:
         """Compose multiple UseCaseService methods in a single GraphQL query.
@@ -328,12 +349,13 @@ def create_use_case_graphql_mcp_server(
         otherwise method name) → result.
 
         Args:
-            app_name: Application name (from ``list_apps``).
             query: GraphQL data query string (introspection is rejected).
             variables: Values for variables declared in the query
                 (``query ($id: Int!) ...``). Every declared variable must
                 be provided explicitly — declared defaults are never
                 applied.
+            app_name: Application name (from ``list_apps``). Optional when
+                the server hosts a single app; omit to use that app.
             ctx: MCP request context (used for context_extractor).
 
         Returns:
@@ -373,14 +395,9 @@ def create_use_case_graphql_mcp_server(
                 MCPErrors.VALIDATION_ERROR,
             )
 
-        try:
-            app = manager.get_app(app_name)
-        except ValueError:
-            return create_error_response(
-                f"App '{app_name}' not found. Available apps: "
-                f"{list(manager.apps.keys())}.",
-                MCPErrors.APP_NOT_FOUND,
-            )
+        app, resolved_app_name, error = resolve_app(app_name)
+        if error is not None:
+            return error
 
         try:
             context = await _extract_context(app, ctx)
@@ -394,7 +411,7 @@ def create_use_case_graphql_mcp_server(
                 # SKIPPED_PRIOR_FAILURE / PROJECTION_FAILED).
                 response["errors"] = result["errors"]
             response["hint"] = (
-                f"Composed query executed for app '{app_name}'. "
+                f"Composed query executed for app '{resolved_app_name}'. "
                 f"To compose another query, reuse the same syntax."
             )
             return response
