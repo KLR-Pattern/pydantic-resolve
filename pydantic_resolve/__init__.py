@@ -8,6 +8,7 @@ from pydantic_resolve.exceptions import (
     ResolverTargetAttrNotFound,
     LoaderFieldNotProvidedError,
     MissingAnnotationError,
+    MissingMetadataError,
     GlobalLoaderFieldOverlappedError,
     MissingCollector,
     LoaderContextNotProvidedError)
@@ -47,6 +48,7 @@ __all__ = [
     'ResolverTargetAttrNotFound',
     'LoaderFieldNotProvidedError',
     'MissingAnnotationError',
+    'MissingMetadataError',
     'GlobalLoaderFieldOverlappedError',
     'MissingCollector',
     'LoaderContextNotProvidedError',

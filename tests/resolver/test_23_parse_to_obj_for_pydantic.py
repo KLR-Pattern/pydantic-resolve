@@ -229,10 +229,13 @@ async def test_nested_lists_of_models(resolved, matrix):
 
 @pytest.mark.asyncio
 async def test_nested_lists_of_models_shared_sequence():
+    calls = []
+
     class Item(BaseModel):
         value: int = 0
 
         def resolve_value(self):
+            calls.append(1)
             return 7
 
     class Container(BaseModel):
@@ -244,3 +247,102 @@ async def test_nested_lists_of_models_shared_sequence():
     container = Container.model_construct(rows=rows)
     await Resolver().resolve(container)
     assert shared[0].value == 7
+    assert len(calls) == 2  # shared instance appears in two branches -> resolved once per branch
+
+
+@pytest.mark.asyncio
+async def test_deeply_nested_lists_of_models():
+    calls = []
+
+    class Leaf(BaseModel):
+        value: int
+        doubled: int = 0
+
+        def resolve_doubled(self):
+            calls.append(self.value)
+            return self.value * 2
+
+    class Box(BaseModel):
+        anchors: list[Leaf] = []
+        deep: list = []
+
+        def resolve_deep(self):
+            val = [Leaf(value=42)]
+            for _ in range(1500):
+                val = [val]
+            return val
+
+    box = Box(anchors=[{'value': 1}])
+    await Resolver().resolve(box)
+
+    leaf = box.deep
+    depth = 0
+    while isinstance(leaf, list):
+        leaf = leaf[0]
+        depth += 1
+    assert depth == 1501
+    assert leaf.doubled == 84
+    assert calls == [42, 1]
+
+
+@pytest.mark.asyncio
+async def test_tuple_nested_inside_list_is_not_a_transparent_container():
+    class Leaf(BaseModel):
+        value: int
+        doubled: int = 0
+
+        def resolve_doubled(self):
+            return self.value * 2
+
+    class Box(BaseModel):
+        anchors: list[Leaf] = []
+        rows: list = []
+
+        def resolve_rows(self):
+            return [[(Leaf(value=7),)]]
+
+    box = Box(anchors=[])
+    await Resolver().resolve(box)
+
+    leaf = box.rows[0][0][0]
+    assert isinstance(leaf, Leaf)
+    assert leaf.doubled == 0  # tuple is not traversed; matches static annotation shelling
+
+
+@pytest.mark.asyncio
+async def test_unscanned_nested_model_raises_clear_error():
+    from pydantic_resolve import MissingMetadataError
+
+    class Leaf(BaseModel):
+        value: int = 0
+
+        def resolve_value(self):
+            return 1
+
+    class Box(BaseModel):
+        rows: list = []
+
+        def resolve_rows(self):
+            return [[Leaf()]]
+
+    with pytest.raises(MissingMetadataError) as exc_info:
+        await Resolver().resolve(Box())
+    message = str(exc_info.value)
+    assert 'Leaf' in message
+    assert 'under Box' in message
+    assert 'list[Leaf]' in message
+    assert 'annotation=' in message
+
+
+@pytest.mark.asyncio
+async def test_root_nested_lists_of_models():
+    class Leaf(BaseModel):
+        value: int
+        doubled: int = 0
+
+        def resolve_doubled(self):
+            return self.value * 2
+
+    root = [[Leaf(value=1)], [Leaf(value=2)]]
+    result = await Resolver().resolve(root)
+    assert [[leaf.doubled for leaf in row] for row in result] == [[2], [4]]

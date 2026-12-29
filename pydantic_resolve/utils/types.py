@@ -34,6 +34,37 @@ def _is_list(annotation):
     return get_origin(annotation) is list
 
 
+def iter_flattened_list_items(value):
+    """Yield leaf items of a (possibly nested) list, depth-first, left-to-right.
+
+    ``list`` is the recursive transparent container (matching ``_is_list``).
+    A list already on the current path is skipped so self-referencing lists
+    terminate, while the same list object may still appear in separate
+    branches. A tuple passed at the top level keeps its historical
+    one-level behaviour: its items are visited, but tuples nested inside a
+    list are yielded as-is.
+    """
+    if not isinstance(value, (list, tuple)):
+        yield value
+        return
+
+    active = {id(value)} if isinstance(value, list) else set()
+    frames = [(id(value), iter(value))]
+    while frames:
+        seq_id, it = frames[-1]
+        for item in it:
+            if isinstance(item, list):
+                if id(item) in active:
+                    continue
+                active.add(id(item))
+                frames.append((id(item), iter(item)))
+                break
+            yield item
+        else:
+            frames.pop()
+            active.discard(seq_id)
+
+
 def shelling_type(tp):
     while _is_optional(tp) or _is_list(tp):
         tp = tp.__args__[0]
