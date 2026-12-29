@@ -15,7 +15,7 @@ from typing import Annotated, Optional
 
 import pytest
 from fastmcp import Client
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
 from pydantic_resolve import query, mutation
 from pydantic_resolve.use_case.business import UseCaseService
@@ -921,3 +921,148 @@ async def test_multi_app_requires_app_name():
     assert set(provided["data"]["services"]) == {"SprintService"}
     assert query_omitted["success"] is False
     assert query_omitted["error_type"] == "validation_error"
+
+
+# ──────────────────────────────────────────────────
+# DTO field surface: Field(exclude=True) and @computed_field
+# ──────────────────────────────────────────────────
+
+
+class TagDTO(BaseModel):
+    name: str
+
+
+class FieldSurfaceDTO(BaseModel):
+    id: int
+    secret: str = Field(exclude=True)
+    tag: Optional[TagDTO] = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def label(self) -> str:
+        return f"item-{self.id}"
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def primary_tag(self) -> Optional[TagDTO]:
+        return self.tag
+
+
+class EchoInput(BaseModel):
+    value: str
+    hidden: str = Field(default="x", exclude=True)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def upper(self) -> str:
+        return self.value.upper()
+
+
+class FieldSurfaceService(UseCaseService):
+    """DTO field surface service."""
+
+    @query
+    async def get_item(cls, item_id: int) -> FieldSurfaceDTO:
+        """Return a DTO with an excluded field and computed fields."""
+        return FieldSurfaceDTO(id=item_id, secret="s3cr3t", tag=TagDTO(name="t1"))
+
+    @query
+    async def echo(cls, payload: EchoInput) -> str:
+        """Echo through an input DTO."""
+        return f"{payload.value}:{payload.hidden}"
+
+
+class TestDtoFieldSurface:
+    @pytest.mark.asyncio
+    async def test_sdl_omits_excluded_and_includes_computed_fields(self):
+        server = create_use_case_graphql_mcp_server(
+            [UseCaseAppConfig(name="fs", services=[FieldSurfaceService])]
+        )
+        async with Client(server) as client:
+            result = await client.call_tool(
+                "describe_compose_method",
+                {
+                    "service_name": "FieldSurfaceService",
+                    "method_name": "get_item",
+                },
+            )
+        sdl = result.data["data"]["sdl"]
+        assert "secret: String!" not in sdl
+        assert "label: String!" in sdl
+        assert "primary_tag: TagDTO" in sdl
+        assert "type TagDTO {" in sdl
+
+    @pytest.mark.asyncio
+    async def test_compose_query_projects_computed_fields(self):
+        server = create_use_case_graphql_mcp_server(
+            [UseCaseAppConfig(name="fs", services=[FieldSurfaceService])]
+        )
+        async with Client(server) as client:
+            result = await client.call_tool(
+                "compose_query",
+                {
+                    "query": "{ FieldSurfaceService { get_item(item_id: 7) "
+                    "{ id label primary_tag { name } } } }"
+                },
+            )
+        assert result.data["success"] is True
+        assert result.data["data"] == {
+            "FieldSurfaceService": {
+                "get_item": {
+                    "id": 7,
+                    "label": "item-7",
+                    "primary_tag": {"name": "t1"},
+                }
+            }
+        }
+
+    @pytest.mark.asyncio
+    async def test_compose_query_rejects_excluded_field(self):
+        server = create_use_case_graphql_mcp_server(
+            [UseCaseAppConfig(name="fs", services=[FieldSurfaceService])]
+        )
+        async with Client(server) as client:
+            result = await client.call_tool(
+                "compose_query",
+                {
+                    "query": "{ FieldSurfaceService { get_item(item_id: 7) "
+                    "{ secret } } }"
+                },
+            )
+        assert result.data["success"] is False
+        assert result.data["error_type"] == "validation_error"
+        error = result.data["error"]
+        assert "Unknown field" in error
+        assert "secret" in error
+        assert "label" in error
+
+    @pytest.mark.asyncio
+    async def test_input_dto_keeps_excluded_field_and_omits_computed_field(self):
+        server = create_use_case_graphql_mcp_server(
+            [UseCaseAppConfig(name="fs", services=[FieldSurfaceService])]
+        )
+        async with Client(server) as client:
+            detail = (
+                await client.call_tool(
+                    "describe_compose_method",
+                    {
+                        "service_name": "FieldSurfaceService",
+                        "method_name": "echo",
+                    },
+                )
+            ).data
+            executed = (
+                await client.call_tool(
+                    "compose_query",
+                    {
+                        "query": '{ FieldSurfaceService { echo(payload: '
+                        '{value: "hi", hidden: "h"}) } }'
+                    },
+                )
+            ).data
+        sdl = detail["data"]["sdl"]
+        assert "input EchoInput {" in sdl
+        assert "hidden: String!" in sdl
+        assert "upper" not in sdl
+        assert executed["success"] is True
+        assert executed["data"] == {"FieldSurfaceService": {"echo": "hi:h"}}

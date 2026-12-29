@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, create_model
 from pydantic_core import PydanticUndefined
 
 from pydantic_resolve.graphql.types import FieldSelection
+from pydantic_resolve.use_case.dto_fields import computed_field_type
 from pydantic_resolve.utils.class_util import safe_issubclass
 from pydantic_resolve.utils.types import get_core_types
 
@@ -41,15 +42,26 @@ def build_subset_model(
     field_definitions: dict[str, tuple[Any, Any]] = {}
     for field_name, selection in field_selection.sub_fields.items():
         field_path = f"{path}.{field_name}" if path else field_name
-        if field_name not in model_type.model_fields:
-            available = list(model_type.model_fields.keys())
-            raise SelectionError(
-                f"Unknown field '{field_path}' on return type "
-                f"'{model_type.__name__}'. Available fields: {available}"
-            )
+        field_info = model_type.model_fields.get(field_name)
+        if field_info is not None and field_info.exclude:
+            # Output projection mirrors model_dump()/response_model: an
+            # excluded field is not part of the serialized DTO surface.
+            field_info = None
 
-        field_info = model_type.model_fields[field_name]
-        field_type = field_info.annotation
+        if field_info is None:
+            computed = _computed_fields(model_type).get(field_name)
+            if computed is None:
+                available = _available_output_fields(model_type)
+                raise SelectionError(
+                    f"Unknown field '{field_path}' on return type "
+                    f"'{model_type.__name__}'. Available fields: {available}"
+                )
+            field_type = computed_field_type(computed)
+            default = _field_default(computed)
+        else:
+            field_type = field_info.annotation
+            default = _field_default(field_info)
+
         nested_model_type = _get_pydantic_core_type(field_type)
 
         if nested_model_type is not None:
@@ -66,13 +78,27 @@ def build_subset_model(
                 )
             selected_type = field_type
 
-        field_definitions[field_name] = (selected_type, _field_default(field_info))
+        field_definitions[field_name] = (selected_type, default)
 
     return create_model(
         f"{model_type.__name__}Selection_{abs(hash(field_selection))}",
         __config__=ConfigDict(from_attributes=True, arbitrary_types_allowed=True),
         **field_definitions,
     )
+
+
+def _computed_fields(model_type: type[BaseModel]) -> dict[str, Any]:
+    return getattr(model_type, "model_computed_fields", None) or {}
+
+
+def _available_output_fields(model_type: type[BaseModel]) -> list[str]:
+    names = [
+        name for name, info in model_type.model_fields.items() if not info.exclude
+    ]
+    for name in _computed_fields(model_type):
+        if name not in names:
+            names.append(name)
+    return names
 
 
 def _get_pydantic_core_type(annotation: Any) -> type[BaseModel] | None:
