@@ -7,6 +7,11 @@ class LoaderFieldNotProvidedError(Exception):
 class MissingAnnotationError(Exception):
     pass
 
+class MissingMetadataError(Exception):
+    """Raised when a model instance is encountered at runtime whose class was not
+    scanned from the root annotation (e.g. it sits behind an untyped `list` field)."""
+    pass
+
 class GlobalLoaderFieldOverlappedError(Exception):
     pass
 

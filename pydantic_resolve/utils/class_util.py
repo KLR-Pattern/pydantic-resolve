@@ -4,7 +4,7 @@ from typing import get_origin, get_args, Union
 import pydantic_resolve.constant as const
 import pydantic_resolve.utils.class_util as class_util
 from pydantic_resolve.analysis import is_acceptable_kls
-from pydantic_resolve.utils.types import get_type, get_core_types, _is_optional, _is_list, get_class_field_annotations
+from pydantic_resolve.utils.types import get_type, get_core_types, _is_optional, _is_list, get_class_field_annotations, iter_flattened_list_items
 from pydantic import BaseModel
 
 
@@ -72,8 +72,10 @@ def get_pydantic_fields(kls):
 
 
 def get_class_of_object(target):
-    if isinstance(target, list):
-        return target[0].__class__
+    if isinstance(target, (list, tuple)):
+        for item in iter_flattened_list_items(target):
+            return item.__class__
+        return list
     else:
         return target.__class__
 

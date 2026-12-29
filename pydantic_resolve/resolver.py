@@ -2,15 +2,16 @@ import os
 import asyncio
 from dataclasses import dataclass
 from inspect import iscoroutine
-from typing import TypeVar, Callable, Any
+from typing import TypeVar, Callable, Any, Iterable
 from aiodataloader import DataLoader
 from types import MappingProxyType
 
 from pydantic_resolve import analysis
-from pydantic_resolve.exceptions import MissingAnnotationError
+from pydantic_resolve.exceptions import MissingAnnotationError, MissingMetadataError
 import pydantic_resolve.loader_manager
 import pydantic_resolve.utils.conversion as conversion_util
 import pydantic_resolve.utils.class_util as class_util
+from pydantic_resolve.utils.types import iter_flattened_list_items
 import pydantic_resolve.constant as const
 import pydantic_resolve.utils.profile as profile_util
 
@@ -205,13 +206,25 @@ class Resolver:
         path.reverse()
         return path
 
-    def _make_nodes(self, items: list, parent: object, ancestor_context: dict) -> list[_Node]:
-        """Create _Node wrappers for a list of items."""
+    def _make_nodes(self, items: Iterable, parent: object, ancestor_context: dict) -> list[_Node]:
+        """Create _Node wrappers for an iterable of items."""
         nodes = []
         cache = self._kls_path_cache
         for item in items:
             if analysis.is_acceptable_instance(item):
                 kls = item.__class__
+                if kls not in self.metadata:
+                    location = (
+                        f'under {parent.__class__.__name__}' if parent is not None else 'at the root'
+                    )
+                    raise MissingMetadataError(
+                        f'{class_util.get_kls_full_name(kls)} was found {location} at runtime, '
+                        'but Resolver did not scan it.\n'
+                        'Resolver builds metadata from field annotations, so this class is not '
+                        'reachable from the root annotation.\n'
+                        f'Fix: annotate the field with the model type '
+                        f'(e.g. `rows: list[{kls.__name__}]`) or pass `annotation=` to Resolver().'
+                    )
                 kls_path = cache.get(kls)
                 if kls_path is None:
                     kls_path = class_util.get_kls_full_name(kls)
@@ -237,34 +250,17 @@ class Resolver:
         return child_ctx
 
     def _collect_children(self, val: object, parent: object, ancestor_context: dict) -> list[_Node]:
-        """Collect Pydantic model instances from a resolved value as next-level nodes."""
-        children = []
-        cache = self._kls_path_cache
-        if val is None:
-            return children
+        """Collect Pydantic model instances from a resolved value as next-level nodes.
+
+        Nested lists are transparent containers: leaf models are collected
+        depth-first, left-to-right into the same BFS level, in the same order
+        as their own resolve methods will run.
+        """
         if isinstance(val, (list, tuple)):
-            for item in val:
-                if analysis.is_acceptable_instance(item):
-                    kls = item.__class__
-                    kls_path = cache.get(kls)
-                    if kls_path is None:
-                        kls_path = class_util.get_kls_full_name(kls)
-                    children.append(_Node(
-                        node=item, kls=kls,
-                        kls_path=kls_path,
-                        parent=parent, ancestor_context=ancestor_context,
-                    ))
-        elif analysis.is_acceptable_instance(val):
-            kls = val.__class__
-            kls_path = cache.get(kls)
-            if kls_path is None:
-                kls_path = class_util.get_kls_full_name(kls)
-            children.append(_Node(
-                node=val, kls=kls,
-                kls_path=kls_path,
-                parent=parent, ancestor_context=ancestor_context,
-            ))
-        return children
+            items = iter_flattened_list_items(val)
+        else:
+            items = (val,)
+        return self._make_nodes(items, parent, ancestor_context)
 
     async def _do_resolve(self, job: _ResolveJob, node_to_bn: dict[int, _Node]) -> tuple[_Node, object]:
         """Execute a single resolve job. Set value on node, return (bn, val) for deferred child collection."""
@@ -542,9 +538,9 @@ class Resolver:
     async def _traverse(self, root):
         """BFS level-by-level resolution. Two phases: resolve (top-down), post (bottom-up)."""
         if isinstance(root, (list, tuple)):
-            items = list(root)
+            items = iter_flattened_list_items(root)
         else:
-            items = [root]
+            items = (root,)
 
         level_0 = self._make_nodes(items, parent=None, ancestor_context={})
         if not level_0:
