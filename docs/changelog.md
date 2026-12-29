@@ -1,5 +1,5 @@
 ---
-description: "Release-by-release changelog for pydantic-resolve, following semver — major for breaking changes, minor for new features, patch for bug fixes. Most recent: 6.5.0."
+description: "Release-by-release changelog for pydantic-resolve, following semver — major for breaking changes, minor for new features, patch for bug fixes. Most recent: 6.5.1."
 ---
 
 # Changelog
@@ -10,9 +10,15 @@ description: "Release-by-release changelog for pydantic-resolve, following semve
 
 ## Unreleased
 
-- Fix the UseCase MCP DTO field surface to match the serialized output (`model_dump()` / FastAPI `response_model`). Output OBJECT types now omit `Field(exclude=True)` fields from the `describe_compose_method` SDL and reject selecting them in `compose_query` (previously exposed and returned); `@computed_field` properties are now included in the SDL and can be projected (including computed fields returning nested DTOs, which are registered for sub-selection). Input DTOs keep the previous field surface and never expose computed fields.
-
 ## 6.5
+
+### 6.5.1 (2026-12-29)
+
+Nested-list resolution and compose DTO surface fixes.
+
+- fix:
+  - **Resolve child models inside nested lists** (#331): model instances wrapped in nested list values (e.g. `list[list[list[Leaf]]]`) now get their `resolve_*` / `post_*` hooks executed, for both pre-existing field values and values returned by a `resolve_*` method. Nested lists are transparent containers: leaf models are collected depth-first, left-to-right into the same BFS level (resolve call order equals flattened order), keeping the containing model as `parent` / ancestor context. Traversal uses an iterative stack with a per-path cycle guard (`iter_flattened_list_items`), so deep nesting no longer hits `RecursionError` (tested at 1500 levels), self-referencing lists terminate, and a shared list may still appear in separate branches. Root nested lists (`resolve([[Leaf()]])`) are now supported too. Runtime container handling is aligned with static annotation shelling: only `list` is recursive; tuples nested inside a list are left as-is, while a top-level tuple keeps its historical one-level behavior. A model class not scanned from the root annotation (e.g. returned inside an untyped `list` field) now raises `MissingMetadataError` with its location and an actionable fix hint instead of a bare `KeyError`.
+  - **Compose output DTO surface honors `exclude=True` and `@computed_field`** (#333): fix the UseCase MCP DTO field surface to match the serialized output (`model_dump()` / FastAPI `response_model`). Output OBJECT types now omit `Field(exclude=True)` fields from the `describe_compose_method` SDL and reject selecting them in `compose_query` (previously exposed and returned); `@computed_field` properties are now included in the SDL and can be projected (including computed fields returning nested DTOs, which are registered for sub-selection). Input DTOs keep the previous field surface and never expose computed fields.
 
 ### 6.5.0 (2026-12-28)
 
