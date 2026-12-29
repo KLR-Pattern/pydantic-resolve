@@ -46,6 +46,7 @@ from pydantic_resolve.graphql.type_mapping import (
 )
 from pydantic_resolve.use_case.business import UseCaseService, iter_use_case_methods
 from pydantic_resolve.use_case.context import is_from_context_annotation
+from pydantic_resolve.use_case.dto_fields import computed_field_type
 from pydantic_resolve.utils.class_util import get_kls_full_name, safe_issubclass
 from pydantic_resolve.utils.types import (
     _resolve_function_type_hints,
@@ -772,6 +773,11 @@ def _collect_reachable_types(
             )
             registry[name] = type_info
             for field_name, field_info in cls.model_fields.items():
+                # Output types mirror the serialized DTO surface: a field
+                # marked exclude=True is omitted from model_dump() /
+                # response_model and must not be advertised or selectable.
+                if field_info.exclude and not is_input:
+                    continue
                 field_anno = field_info.annotation
                 _collect_reachable_types(field_anno, registry, is_input=is_input)
                 type_info.fields[field_name] = FieldInfo(
@@ -783,6 +789,27 @@ def _collect_reachable_types(
                     ),
                     default_value=_field_default_literal(field_info),
                 )
+            if not is_input:
+                # ``@computed_field`` properties are part of the serialized
+                # DTO (model_dump / FastAPI response_model) but are absent
+                # from model_fields. Input types never accept computed fields.
+                for field_name, computed in getattr(
+                    cls, "model_computed_fields", {}
+                ).items():
+                    field_anno = computed_field_type(computed)
+                    _collect_reachable_types(
+                        field_anno, registry, is_input=False
+                    )
+                    type_info.fields[field_name] = FieldInfo(
+                        name=field_name,
+                        python_type=field_anno,
+                        graphql_type_name=_graphql_type_name(
+                            field_anno, default="String"
+                        ),
+                        description=describe_literal_values(
+                            getattr(computed, "description", None), field_anno
+                        ),
+                    )
         elif is_enum_type(cls):
             registry[name] = TypeInfo(
                 name=name,

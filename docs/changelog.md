@@ -8,6 +8,10 @@ description: "Release-by-release changelog for pydantic-resolve, following semve
 - **Minor (x.Y.0)**: New features, backward compatible
 - **Patch (x.y.Z)**: Bug fixes and minor improvements
 
+## Unreleased
+
+- Fix the UseCase MCP DTO field surface to match the serialized output (`model_dump()` / FastAPI `response_model`). Output OBJECT types now omit `Field(exclude=True)` fields from the `describe_compose_method` SDL and reject selecting them in `compose_query` (previously exposed and returned); `@computed_field` properties are now included in the SDL and can be projected (including computed fields returning nested DTOs, which are registered for sub-selection). Input DTOs keep the previous field surface and never expose computed fields.
+
 ## 6.5
 
 ### 6.5.0 (2026-12-28)
