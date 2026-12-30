@@ -324,6 +324,8 @@ async def graphql_endpoint(request: Request):
 
 `GET /graphql` 提供带有 Schema 浏览器和查询历史的交互式 GraphiQL IDE。`POST /graphql` 处理查询执行。
 
+实体 GraphQL 路径支持标准元字段：`__typename` 可在任意选择集上解析（根、实体 group、实体 DTO、嵌套实体、分页 Result/Pagination 类型），因此会自动注入 `__typename` 的客户端（Apollo、Relay）可直接工作；在 query 根选择 `__schema` / `__type` 会返回 introspection 信息。
+
 使用其他路径：
 
 ```python

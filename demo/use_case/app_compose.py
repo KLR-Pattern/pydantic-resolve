@@ -31,6 +31,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
 from pydantic_resolve.graphql import get_graphiql_html
+from pydantic_resolve.graphql.utils import contains_field
 from pydantic_resolve.use_case.introspection import (
     compose_introspect,
     is_introspection_query,
@@ -115,6 +116,17 @@ async def graphql_endpoint(req: GraphQLRequest, request: Request) -> JSONRespons
             # Both branches return the GraphQL {data, errors} envelope
             # directly — no re-wrapping.
             data = compose_introspect(_APP, req.query)
+        elif contains_field(req.query, "__typename"):
+            return JSONResponse({
+                "data": None,
+                "errors": [{
+                    "message": (
+                        "The __typename meta-field is not supported on the "
+                        "compose GraphQL surface. Query the service/method/DTO "
+                        "fields directly instead."
+                    )
+                }],
+            })
         else:
             # Field-level failures surface in `errors` with partial data.
             data = await _APP.compose(

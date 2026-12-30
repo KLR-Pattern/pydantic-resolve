@@ -369,8 +369,11 @@ class TestIsIntrospectionQuery:
     def test_detects_type(self):
         assert is_introspection_query('{ __type(name: "X") { name } }')
 
-    def test_detects_typename(self):
-        assert is_introspection_query("{ __typename }")
+    def test_does_not_detect_typename(self):
+        assert not is_introspection_query("{ __typename }")
+        assert not is_introspection_query(
+            "{ SprintService { list_sprints { id __typename } } }"
+        )
 
     def test_rejects_normal_query(self):
         assert not is_introspection_query("{ SprintService { list_sprints { id } } }")
@@ -636,6 +639,22 @@ class TestEntryRouting:
         app = _make_manager().get_app("project")
         result = compose_introspect(app, "{ __typename }")
         assert result["data"]["__typename"] == "Query"
+
+    def test_compose_introspect_honors_root_alias_and_type_argument(self):
+        app = _make_manager().get_app("project")
+        result = compose_introspect(
+            app, '{ s: __schema { queryType { name } } t: __type(name: "SprintDTO") { name } }'
+        )
+        assert set(result["data"]) == {"s", "t"}
+        assert result["data"]["s"]["queryType"]["name"] == "Query"
+        assert result["data"]["t"]["name"] == "SprintDTO"
+
+    def test_compose_introspect_does_not_substring_match(self):
+        app = _make_manager().get_app("project")
+        result = compose_introspect(
+            app, '{ __type(name: "SprintDTO") { name } }'
+        )
+        assert list(result["data"]) == ["__type"]
 
     @pytest.mark.asyncio
     async def test_mcp_tool_rejects_introspection_with_hint(self):

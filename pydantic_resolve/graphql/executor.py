@@ -130,6 +130,10 @@ class QueryExecutor:
         group_suffix = "Query"
 
         for entity_name, group_sel in parsed.field_tree.items():
+            if group_sel.name == "__typename":
+                data[entity_name] = "Query"
+                continue
+
             method_group = query_map.get(entity_name)
 
             # Unknown entity group.
@@ -148,6 +152,11 @@ class QueryExecutor:
                 continue
 
             for method_name, method_sel in group_sel.sub_fields.items():
+                if method_sel.name == "__typename":
+                    data.setdefault(entity_name, {})[method_name] = group_type_name(
+                        group_sel.name or entity_name, group_suffix
+                    )
+                    continue
                 try:
                     method_info = method_group.get(method_name)
                     if method_info is None:
@@ -248,6 +257,10 @@ class QueryExecutor:
         group_suffix = "Mutation"
 
         for entity_name, group_sel in parsed.field_tree.items():
+            if group_sel.name == "__typename":
+                data[entity_name] = "Mutation"
+                continue
+
             method_group = mutation_map.get(entity_name)
 
             if method_group is None:
@@ -264,6 +277,11 @@ class QueryExecutor:
                 continue
 
             for method_name, method_sel in group_sel.sub_fields.items():
+                if method_sel.name == "__typename":
+                    data.setdefault(entity_name, {})[method_name] = group_type_name(
+                        group_sel.name or entity_name, group_suffix
+                    )
+                    continue
                 try:
                     method_info = method_group.get(method_name)
                     if method_info is None:
@@ -330,13 +348,13 @@ class QueryExecutor:
                         if isinstance(typed_data, list):
                             resolved = await resolver.resolve(typed_data)
                             result = [
-                                r.model_dump(mode='json', by_alias=False)
+                                r.model_dump(mode='json', by_alias=True)
                                 for r in resolved
                             ] if resolved else []
                         else:
                             resolved = await resolver.resolve(typed_data)
                             result = (
-                                resolved.model_dump(mode='json', by_alias=False)
+                                resolved.model_dump(mode='json', by_alias=True)
                             ) if resolved else None
                     else:
                         result = None
@@ -827,7 +845,7 @@ class QueryExecutor:
                     result = await resolver.resolve(typed_data)
                     if result is not None:
                         result_data = [
-                            r.model_dump(mode='json', by_alias=False)
+                            r.model_dump(mode='json', by_alias=True)
                             for r in result
                         ]
                     else:
@@ -835,7 +853,7 @@ class QueryExecutor:
                 else:
                     result = await resolver.resolve(typed_data)
                     if result is not None:
-                        result_data = result.model_dump(mode='json', by_alias=False)
+                        result_data = result.model_dump(mode='json', by_alias=True)
                     else:
                         result_data = None
             else:

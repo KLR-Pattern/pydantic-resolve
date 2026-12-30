@@ -324,6 +324,8 @@ async def graphql_endpoint(request: Request):
 
 `GET /graphql` serves an interactive GraphiQL IDE with schema explorer and query history. `POST /graphql` handles query execution.
 
+Standard meta-fields are supported on the entity GraphQL path: `__typename` resolves on any selection set (root, entity group, entity DTO, nested entity, and paginated result/pagination types), so clients that inject `__typename` (Apollo, Relay) work out of the box; `__schema` / `__type` at the query root request introspection.
+
 To use a different path:
 
 ```python

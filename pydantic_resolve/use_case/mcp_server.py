@@ -14,8 +14,8 @@ surface:
   and nested alike.
 - ``compose_query`` — execute a GraphQL data query against the compose
   surface (3-level hierarchy: Service → Method → DTO field selection).
-  Pure data — introspection queries (``__schema`` / ``__type`` /
-  ``__typename``) are rejected with a hint pointing back to
+  Pure data — introspection queries (``__schema`` / ``__type``) and the
+  ``__typename`` meta-field are rejected with a hint pointing back to
   ``describe_compose_schema``.
 
 See ``demo/use_case/mcp_server_compose.py`` for a runnable example.
@@ -39,6 +39,7 @@ from pydantic_resolve.use_case.compose import ComposeError
 from pydantic_resolve.use_case.compose_schema import method_sdl
 from pydantic_resolve.use_case.context import is_from_context_annotation
 from pydantic_resolve.use_case.introspection import is_introspection_query
+from pydantic_resolve.graphql.utils import contains_field
 from pydantic_resolve.use_case.manager import UseCaseAppConfig, UseCaseManager
 from pydantic_resolve.utils.types import _resolve_function_type_hints, get_return_annotation
 
@@ -296,9 +297,9 @@ def create_use_case_graphql_mcp_server(
           pick a wrong sub-field, the error response lists the available
           fields for that DTO.
         - Mutations require the app to have ``enable_mutation=True``.
-        - Introspection queries (``__schema`` / ``__type`` /
-          ``__typename``) are rejected — use ``describe_compose_schema``
-          for schema discovery instead.
+        - Introspection queries (``__schema`` / ``__type``) and the
+          ``__typename`` meta-field are rejected — use
+          ``describe_compose_schema`` for schema discovery instead.
 
         Execution semantics:
         - ``@query`` methods run concurrently.
@@ -355,6 +356,14 @@ def create_use_case_graphql_mcp_server(
         if is_introspection_query(query):
             return create_error_response(
                 "GraphQL introspection is not available via compose_query. "
+                "Use describe_compose_schema(app_name=...) to discover "
+                "available services, methods, and DTO fields.",
+                MCPErrors.VALIDATION_ERROR,
+            )
+
+        if contains_field(query, "__typename"):
+            return create_error_response(
+                "The __typename meta-field is not supported via compose_query. "
                 "Use describe_compose_schema(app_name=...) to discover "
                 "available services, methods, and DTO fields.",
                 MCPErrors.VALIDATION_ERROR,
