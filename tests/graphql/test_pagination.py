@@ -1587,3 +1587,60 @@ class TestManyToManyPagination:
         assert alice["courses"]["items"] == []
         assert alice["courses"]["pagination"]["total_count"] == 4
         assert alice["courses"]["pagination"]["has_more"] is False
+
+
+# =====================================
+# Test: __typename on Result / Pagination types
+# =====================================
+
+
+class TestPaginationTypename:
+    @pytest.mark.asyncio
+    async def test_result_items_and_pagination_typename(self, diagram):
+        handler = GraphQLHandler(
+            diagram,
+            enable_from_attribute_in_type_adapter=True,
+            enable_pagination=True,
+        )
+        result = await handler.execute(
+            """
+            {
+              AuthorEntity {
+                authors {
+                  __typename
+                  id
+                  articles {
+                    __typename
+                    items { __typename id title }
+                    pagination { __typename has_more total_count }
+                  }
+                }
+              }
+            }
+            """
+        )
+        assert result["errors"] is None
+        author = result["data"]["AuthorEntity"]["authors"][0]
+        assert author["__typename"] == "AuthorEntity"
+        articles = author["articles"]
+        assert articles["__typename"] == "ArticleEntityResult"
+        assert articles["items"][0]["__typename"] == "ArticleEntity"
+        assert articles["pagination"] == {
+            "__typename": "Pagination",
+            "has_more": False,
+            "total_count": 3,
+        }
+
+    @pytest.mark.asyncio
+    async def test_pagination_selection_only_typename(self, diagram):
+        handler = GraphQLHandler(
+            diagram,
+            enable_from_attribute_in_type_adapter=True,
+            enable_pagination=True,
+        )
+        result = await handler.execute(
+            "{ AuthorEntity { authors { id articles { items { id } pagination { __typename } } } } }"
+        )
+        assert result["errors"] is None
+        pagination = result["data"]["AuthorEntity"]["authors"][0]["articles"]["pagination"]
+        assert pagination == {"__typename": "Pagination"}

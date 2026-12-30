@@ -658,6 +658,21 @@ class TestComposeQueryTool:
             assert forbidden not in data["error"]
 
     @pytest.mark.asyncio
+    async def test_typename_meta_field_rejected_with_hint(self, mcp_server):
+        result = await mcp_server.call_tool(
+            "compose_query",
+            {
+                "app_name": "project",
+                "query": "{ SprintService { list_sprints { id __typename } } }",
+            },
+        )
+        data = json.loads(result.content[0].text)
+        assert data["success"] is False
+        assert data["error_type"] == "validation_error"
+        assert "__typename" in data["error"]
+        assert "describe_compose_schema" in data["error"]
+
+    @pytest.mark.asyncio
     async def test_success_hint_does_not_reference_classic_tools(
         self, mcp_server
     ):

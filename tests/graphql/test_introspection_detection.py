@@ -25,12 +25,22 @@ def handler():
     '{ __schema { types { name } } }',
     '{ schema: __schema { types { name } } }',
     '{ __type(name: "EchoEntity") { name } }',
-    '{ __typename }',
     'query { ...Info } fragment Info on Query { __schema { types { name } } }',
 ])
 def test_detects_introspection_fields(handler, document):
     assert is_introspection_query(document)
     assert handler.introspection.is_introspection_query(document)
+
+
+@pytest.mark.parametrize('document', [
+    '{ __typename }',
+    '{ EchoEntity { __typename } }',
+    '{ EchoEntity { echo(text: "hi") { text __typename } } }',
+    '{ EchoEntity { echo(text: "hi") { t: __typename } } }',
+])
+def test_typename_never_routes_to_introspection(handler, document):
+    assert not is_introspection_query(document)
+    assert not handler.introspection.is_introspection_query(document)
 
 
 @pytest.mark.parametrize('document', [
@@ -59,5 +69,47 @@ async def test_keyword_argument_reaches_business_method(handler, text):
     )
     assert result == {
         'data': {'EchoEntity': {'echo': {'text': text}}},
+        'errors': None,
+    }
+
+
+@pytest.mark.asyncio
+async def test_introspection_payload_honors_alias(handler):
+    result = await handler.execute('{ schema: __schema { types { name } } }')
+    assert result['errors'] is None
+    assert list(result['data']) == ['schema']
+    assert 'types' in result['data']['schema']
+
+
+@pytest.mark.asyncio
+async def test_type_lookup_does_not_emit_schema_for_name_matching_schema(handler):
+    result = await handler.execute('{ __type(name: "__schema") { name } }')
+    assert result['errors'] is None
+    assert list(result['data']) == ['__type']
+    assert result['data']['__type'] is None
+
+
+@pytest.mark.asyncio
+async def test_introspection_supports_multiple_root_fields_and_typename(handler):
+    result = await handler.execute(
+        '{ a: __type(name: "EchoEntity") { name } __schema { queryType { name } } __typename }'
+    )
+    assert result['errors'] is None
+    assert set(result['data']) == {'a', '__schema', '__typename'}
+    assert result['data']['a']['name'] == 'EchoEntity'
+    assert result['data']['__typename'] == 'Query'
+
+
+@pytest.mark.asyncio
+async def test_typename_metafield_still_works_on_data_query(handler):
+    result = await handler.execute(
+        '{ EchoEntity { echo(text: "hi") { text __typename } } }'
+    )
+    assert result == {
+        'data': {
+            'EchoEntity': {
+                'echo': {'text': 'hi', '__typename': 'EchoEntity'}
+            }
+        },
         'errors': None,
     }

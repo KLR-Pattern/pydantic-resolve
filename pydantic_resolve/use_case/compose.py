@@ -109,8 +109,8 @@ async def _compose_and_resolve(
         app: :class:`UseCaseResources` instance (from ``UseCaseManager.get_app``).
         query: GraphQL data query string. Fixed 3-level hierarchy:
             root → service → method → DTO field selection. Introspection
-            queries (``__schema`` / ``__type`` / ``__typename``) are NOT
-            handled here — callers must dispatch to
+            queries (``__schema`` / ``__type``) and the ``__typename``
+            meta-field are NOT handled here — callers must dispatch to
             :func:`pydantic_resolve.use_case.introspection.compose_introspect`
             themselves (typically by checking
             :func:`pydantic_resolve.use_case.introspection.is_introspection_query`

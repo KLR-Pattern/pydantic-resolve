@@ -317,7 +317,7 @@ def find_nested_alias(sel: FieldSelection) -> tuple[str, str] | None:
 
     def _walk(selection: FieldSelection) -> tuple[str, str] | None:
         for key, child in (selection.sub_fields or {}).items():
-            if child.alias is not None:
+            if child.alias is not None and child.name != "__typename":
                 return key, child.name or key
             deeper = _walk(child)
             if deeper is not None:
@@ -354,7 +354,7 @@ def reject_all_aliases(field_tree: dict[str, FieldSelection]) -> None:
     pre-alias behavior; the compose path supports method-level aliases).
     """
     for key, sel in field_tree.items():
-        if sel.alias is not None:
+        if sel.alias is not None and sel.name != "__typename":
             raise QueryParseError(
                 f"Field aliases are not supported: '{sel.alias}' on "
                 f"'{sel.name}'. Use the original field name."

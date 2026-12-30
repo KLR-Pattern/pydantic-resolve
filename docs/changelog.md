@@ -10,6 +10,10 @@ description: "Release-by-release changelog for pydantic-resolve, following semve
 
 ## Unreleased
 
+- fix:
+  - **`__typename` meta-field resolved end-to-end**: selecting `__typename` on the entity GraphQL path (root `Query`/`Mutation`, `{Entity}Query`/`{Entity}Mutation` group types, entity DTOs, nested entities, and paginated `{Entity}Result` / `Pagination` objects) now returns the GraphQL type name instead of routing the whole document to introspection (which previously returned empty `data` with no errors). Introspection routing now looks only at root-level `__schema` / `__type` selections (root fragment spreads included); `__typename` no longer triggers it. `x: __typename` aliases are allowed while other aliases remain rejected on the entity path. UseCase `compose_query` still rejects `__typename` (it is not a compose field surface).
+  - **Introspection payload parsing uses the GraphQL AST**: both the entity GraphQL introspection handler and `use_case.introspection.compose_introspect` now honor requested root fields, root-field aliases, and the `__type(name: ...)` argument from the AST instead of substring matching (`{ __type(name: "__schema") { name } }` no longer also emits a full `__schema` payload; `{ s: __schema { ... } }` answers under `s`).
+
 ## 6.5
 
 ### 6.5.1 (2026-12-29)

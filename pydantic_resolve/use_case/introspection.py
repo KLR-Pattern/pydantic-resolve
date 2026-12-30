@@ -2,9 +2,10 @@
 
 Two siblings:
 
-- :func:`is_introspection_query` — field-based detector used by
+- :func:`is_introspection_query` — root-field detector used by
   ``compose_query`` to reject (or by HTTP handlers to route) ``__schema``
-  / ``__type`` / ``__typename`` queries.
+  / ``__type`` queries. ``__typename`` is not introspection: it is a
+  meta-field valid on any selection set.
 - :func:`compose_introspect` — hand-builds the GraphQL introspection
   response by walking the app's cached ``compose_schema`` registry.
   Returns the standard ``{data, errors}`` envelope. GraphiQL-compatible.
@@ -16,10 +17,9 @@ parallel path that callers must dispatch to explicitly.
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
-from pydantic_resolve.graphql.utils import is_introspection_query
+from pydantic_resolve.graphql.utils import is_introspection_query, parse_root_fields
 from pydantic_resolve.use_case.compose import ComposeError
 from pydantic_resolve.use_case.compose_schema import (
     render_introspection,
@@ -36,15 +36,16 @@ def compose_introspect(
     Args:
         app: :class:`UseCaseResources` instance. Reads ``app.compose_schema``
             (a ``{type_name: TypeInfo}`` registry built once at registration).
-        query: GraphQL query string. The detector dispatches by keyword:
+        query: GraphQL query string. Root fields are parsed from the AST:
 
             * ``__schema`` (or ``query is None``) → full introspection payload
             * ``__type(name: "X")`` → single type lookup
             * ``__typename`` → returns ``"Query"``
 
-            Field selection inside ``__schema { ... }`` is not honored —
-            GraphiQL only ever sends the canonical full query, so the
-            entire schema is always returned.
+            Aliases on root fields are honored as response keys. Field
+            selection inside ``__schema { ... }`` is not honored — GraphiQL
+            only ever sends the canonical full query, so the entire schema
+            is always returned.
 
     Returns:
         Standard GraphQL response envelope::
@@ -61,33 +62,26 @@ def compose_introspect(
             "internal_error",
         )
 
-    actual_query = query if query is not None else "__schema"
     data: dict[str, Any] = {}
 
-    if "__schema" in actual_query:
+    if query is None:
         data["__schema"] = render_introspection(registry)
+        return {"data": data, "errors": None}
 
-    type_name = _extract_type_name_from_query(actual_query)
-    if "__type" in actual_query:
-        if type_name is None:
-            data["__type"] = None
-        else:
-            data["__type"] = render_type_by_name(registry, type_name)
-
-    if "__typename" in actual_query:
-        data["__typename"] = "Query"
+    roots = parse_root_fields(query) or []
+    for root in roots:
+        if root.name == "__schema":
+            data[root.response_key] = render_introspection(registry)
+        elif root.name == "__type":
+            type_name = root.arguments.get("name")
+            if isinstance(type_name, str):
+                data[root.response_key] = render_type_by_name(registry, type_name)
+            else:
+                data[root.response_key] = None
+        elif root.name == "__typename":
+            data[root.response_key] = "Query"
 
     return {"data": data, "errors": None}
 
 
-_TYPE_NAME_RE = re.compile(r'__type\s*\(\s*name\s*:\s*["\']([^"\']+)["\']')
-
-
-def _extract_type_name_from_query(query: str) -> str | None:
-    """Extract the type name from a ``__type(name: "X")`` query."""
-    match = _TYPE_NAME_RE.search(query)
-    return match.group(1) if match else None
-
-
 __all__ = ["is_introspection_query", "compose_introspect"]
-

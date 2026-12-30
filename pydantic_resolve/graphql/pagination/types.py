@@ -13,6 +13,28 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, Field, create_model
 
+TYPENAME_FIELD_PREFIX = "pydantic_resolve_typename_"
+
+
+def typename_field_definitions(
+    typename_keys: list[str],
+    typename_value: str,
+) -> dict[str, tuple[Any, Any]]:
+    """Build synthetic fields for ``__typename`` selections.
+
+    Pydantic forbids model field names starting with ``_``, so each selected
+    response key gets an internal field name plus a ``serialization_alias``
+    of that response key. Dumps must use ``by_alias=True`` to expose the
+    GraphQL key.
+    """
+    return {
+        f"{TYPENAME_FIELD_PREFIX}{index}": (
+            str,
+            Field(default=typename_value, serialization_alias=response_key),
+        )
+        for index, response_key in enumerate(typename_keys)
+    }
+
 
 class Pagination(BaseModel):
     """Pagination metadata returned alongside items."""
@@ -48,13 +70,18 @@ class PageLoadCommand:
     page_args: PageArgs
 
 
-def _build_pagination_model(pagination_selection: set[str]) -> type[BaseModel]:
+def _build_pagination_model(
+    pagination_selection: set[str],
+    typename_keys: list[str] = (),
+    typename_value: str = "Pagination",
+) -> type[BaseModel]:
     """Create a Pagination model containing only the selected fields."""
-    fields = {}
+    fields: dict[str, Any] = {}
     if 'has_more' in pagination_selection:
         fields['has_more'] = (bool, False)
     if 'total_count' in pagination_selection:
         fields['total_count'] = (Optional[int], None)
+    fields.update(typename_field_definitions(list(typename_keys), typename_value))
 
     if not fields:
         return Pagination
@@ -65,6 +92,10 @@ def _build_pagination_model(pagination_selection: set[str]) -> type[BaseModel]:
 def create_result_type(
     item_type: type[BaseModel],
     pagination_selection: Optional[set[str]] = None,
+    typename_keys: list[str] = (),
+    result_type_name: Optional[str] = None,
+    pagination_typename_keys: list[str] = (),
+    pagination_type_name: str = "Pagination",
 ) -> type[BaseModel]:
     """Create a Result type parameterized by item_type.
 
@@ -86,9 +117,17 @@ def create_result_type(
     fields: dict[str, Any] = {
         'items': (list[item_type], Field(default_factory=list)),
     }
+    fields.update(typename_field_definitions(
+        list(typename_keys),
+        result_type_name or model_name,
+    ))
 
-    if pagination_selection:
-        pag_model = _build_pagination_model(pagination_selection)
+    if pagination_selection is not None or pagination_typename_keys:
+        pag_model = _build_pagination_model(
+            pagination_selection or set(),
+            list(pagination_typename_keys),
+            pagination_type_name,
+        )
         fields['pagination'] = (pag_model, Field(default_factory=pag_model))
 
     return create_model(

@@ -20,6 +20,7 @@ from pydantic_resolve.utils.class_util import safe_issubclass
 from pydantic_resolve.utils.types import get_core_types, _is_optional, _is_list
 from pydantic_resolve.utils.depend import Loader
 from pydantic_resolve.graphql.types import FieldSelection
+from pydantic_resolve.graphql.pagination.types import typename_field_definitions
 from pydantic_resolve import analysis
 
 
@@ -179,6 +180,8 @@ class ResponseBuilder:
         # Step 1: Process all selected fields
         if field_selection.sub_fields:
             for field_name, selection in field_selection.sub_fields.items():
+                if selection.name == "__typename":
+                    continue
                 if field_name not in type_hints:
                     continue
 
@@ -191,6 +194,19 @@ class ResponseBuilder:
                 )
                 if field_def:
                     field_definitions[field_name] = field_def
+
+        # Synthetic meta-field: __typename resolves to the GraphQL type name
+        # of this selection's object type (the entity class name for entity
+        # response models). Field names starting with '_' are private in
+        # Pydantic, so the model field is internal + serialization_alias.
+        typename_keys = [
+            response_key
+            for response_key, selection in (field_selection.sub_fields or {}).items()
+            if selection.name == "__typename"
+        ]
+        field_definitions.update(
+            typename_field_definitions(typename_keys, entity.__name__)
+        )
 
         # Step 2: Auto-include foreign key fields (for AutoLoad)
         if is_registered:
@@ -620,14 +636,33 @@ class ResponseBuilder:
 
             # Create {Entity}Result type
             from pydantic_resolve.graphql.pagination.types import create_result_type
+            result_typename_keys: list[str] = []
             pagination_selection = None
+            pagination_typename_keys: list[str] = []
             if selection.sub_fields:
+                result_typename_keys = [
+                    response_key
+                    for response_key, sel in selection.sub_fields.items()
+                    if sel.name == '__typename'
+                ]
                 pag_sel = selection.sub_fields.get('pagination')
                 if pag_sel is not None and pag_sel.sub_fields:
-                    pagination_selection = set(pag_sel.sub_fields.keys())
+                    pagination_selection = {
+                        response_key
+                        for response_key, sel in pag_sel.sub_fields.items()
+                        if sel.name != '__typename'
+                    }
+                    pagination_typename_keys = [
+                        response_key
+                        for response_key, sel in pag_sel.sub_fields.items()
+                        if sel.name == '__typename'
+                    ]
             result_type = create_result_type(
                 node_model,
                 pagination_selection=pagination_selection,
+                typename_keys=result_typename_keys,
+                result_type_name=f"{actual_entity.__name__}Result",
+                pagination_typename_keys=pagination_typename_keys,
             )
 
             # Store resolve method info for later attachment

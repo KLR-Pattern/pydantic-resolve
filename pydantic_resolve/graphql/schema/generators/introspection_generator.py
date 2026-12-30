@@ -6,14 +6,13 @@ using the unified type collection and mapping logic.
 """
 
 import inspect
-import re
 from enum import Enum
 from typing import Any, Callable, Optional, get_type_hints
 
 from pydantic import BaseModel
 
 from pydantic_resolve.graphql.schema.generators.base import SchemaGenerator
-from pydantic_resolve.graphql.utils import group_type_name, is_introspection_query
+from pydantic_resolve.graphql.utils import group_type_name, is_introspection_query, parse_root_fields
 import pydantic_resolve.constant as const
 from pydantic_resolve.graphql.schema.type_registry import TypeInfo, FieldInfo, ArgumentInfo, SCALAR_TYPES
 from pydantic_resolve.graphql.types import (
@@ -123,16 +122,20 @@ class IntrospectionGenerator(SchemaGenerator):
         Returns:
             Introspection response with data and errors
         """
-        query_info = self._parse_introspection_query(query)
         data: dict[str, Any] = {}
+        roots = parse_root_fields(query) or []
 
-        if query_info["requests_schema"]:
-            data["__schema"] = self.generate()
-
-        if query_info["requests_type"]:
-            type_name = self._extract_type_name_from_query(query)
-            if type_name:
-                data["__type"] = self._get_introspection_type(type_name)
+        for root in roots:
+            if root.name == "__schema":
+                data[root.response_key] = self.generate()
+            elif root.name == "__type":
+                type_name = root.arguments.get("name")
+                if isinstance(type_name, str):
+                    data[root.response_key] = self._get_introspection_type(type_name)
+                else:
+                    data[root.response_key] = None
+            elif root.name == "__typename":
+                data[root.response_key] = "Query"
 
         return {"data": data, "errors": None}
 
@@ -141,27 +144,6 @@ class IntrospectionGenerator(SchemaGenerator):
         return is_introspection_query(query)
 
     # --- Internal implementation ---
-
-    def _parse_introspection_query(self, query: str) -> dict[str, bool]:
-        """Parse introspection query and extract requested fields."""
-        try:
-            requests_type = "__type(" in query or '__type (' in query.replace('"', "'")
-            return {
-                "requests_schema": "__schema" in query,
-                "requests_type": requests_type
-            }
-        except Exception:
-            return {"requests_schema": True, "requests_type": True}
-
-    def _extract_type_name_from_query(self, query: str) -> Optional[str]:
-        """Extract type name from query."""
-        match = re.search(r'__type\s*\(\s*name\s*:\s*["\']([^"\']+)["\']', query)
-        if match:
-            return match.group(1)
-        match = re.search(r"__type\s*\(\s*name\s*:\s*'([^']+)'", query)
-        if match:
-            return match.group(1)
-        return None
 
     def _get_all_introspection_types(self) -> list[GraphQLType]:
         """Get all types for introspection."""
